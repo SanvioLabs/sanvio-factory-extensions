@@ -63,7 +63,8 @@ Put only repos you trust on the loop, because whoever can merge to one
 controls three things the loop runs on your machine, as the user running it:
 
 - **Its `test_command`.** It's a shell command from that repo, run after
-  every build. Treat it as that repo's code.
+  every build. Treat it as that repo's code. The factory's `"projects"`
+  block can't override it, since the project's own value always wins.
 - **Its agent settings.** The agents run inside the project's checkout, so
   files there that your agent reads, such as `.claude/settings.json`, apply
   to them.
