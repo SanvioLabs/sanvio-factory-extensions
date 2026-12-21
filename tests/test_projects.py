@@ -144,11 +144,21 @@ class Refuses(Factory):
         for bad, says in (({"test_command": 3}, "test_command"),
                           ({"test_command": "", "test_timeout": None}, "test_timeout"),
                           ({"test_command": "", "test_timeout": 0}, "test_timeout"),
+                          ({"test_command": "", "test_timeout": float("nan")}, "test_timeout"),
+                          ({"test_command": "", "test_timeout": float("inf")}, "test_timeout"),
                           ({"test_command": "", "base": "--upload-pack=x"}, "base"),
                           ({"test_command": "", "base": "a..b"}, "base"),
                           ({"test_command": "", "ready_label": ""}, "ready_label")):
             self.own(bad)
             self.assert_refused("run", "app", says=says)
+
+    def test_refuses_a_factory_with_no_rules_file(self):
+        (self.factory / "AGENTS.md").unlink()
+        self.assert_refused("run", "app", says="AGENTS.md")
+
+    def test_refuses_a_rules_file_that_isnt_utf8(self):
+        (self.app / "AGENTS.md").write_bytes(b"\xff\xfe rules")
+        self.assert_refused("run", "app", says="UTF-8")
 
     def test_refuses_a_loop_without_the_seam(self):
         class Old:
@@ -177,6 +187,15 @@ class Settings(Factory):
     def test_an_empty_test_command_is_allowed(self):
         self.own({"test_command": ""})
         self.assertEqual(projects.settings(self.factory, "app")["test_command"], "")
+
+    def test_a_factory_checkout_folder_gets_a_folder_per_project(self):
+        """Two projects never share a checkout, whatever the factory's worktree_dir says (REQ-008, REQ-011)."""
+        self.factory_cfg({"worktree_dir": "/somewhere/trees"})
+        self.assertEqual(Path(projects.settings(self.factory, "app")["worktree_dir"]), Path("/somewhere/trees/app"))
+
+    def test_a_projects_block_checkout_folder_is_taken_as_given(self):
+        self.factory_cfg({"worktree_dir": "/somewhere/trees", "projects": {"app": {"worktree_dir": "/exact"}}})
+        self.assertEqual(Path(projects.settings(self.factory, "app")["worktree_dir"]), Path("/exact"))
 
     def test_checkouts_default_to_a_folder_of_the_projects_own(self):
         self.factory_cfg({})
@@ -241,11 +260,24 @@ class StopAndList(Factory):
         state = self.factory / ".loop" / "projects" / "app"
         state.mkdir(parents=True)
         (state / "status.json").write_text(json.dumps({
-            "running": False, "queue": [{"number": 14}, {"number": 15}],
+            "running": False, "queue": [{"number": 12}, {"number": 14}, {"number": 15}],
             "issues": [{"number": 12, "state": "working"}]}))
-        code, out, _ = self.cli("list")
+        (state / "lock").write_text("4242")
+        with mock.patch.object(loop, "pid_alive", lambda pid: pid == 4242):
+            code, out, _ = self.cli("list")
         self.assertEqual(code, 0)
-        self.assertEqual(out.strip().splitlines(), ["app: stopped, on issue #12, 2 waiting"])
+        self.assertEqual(out.strip().splitlines(), ["app: running, on issue #12, 2 waiting"])
+
+    def test_list_says_a_loop_that_died_is_stopped(self):
+        """status.json still says running after a kill or a reboot; the lock's pid says whether it is."""
+        state = self.factory / ".loop" / "projects" / "app"
+        state.mkdir(parents=True)
+        (state / "status.json").write_text(json.dumps({"running": True, "pid": 999999, "queue": [], "issues": []}))
+        (state / "lock").write_text("999999")
+        with mock.patch.object(loop, "pid_alive", lambda pid: False):
+            self.assertIn("app: stopped", self.cli("list")[1])
+        with mock.patch.object(loop, "pid_alive", lambda pid: True):
+            self.assertIn("app: running", self.cli("list")[1])
 
     def test_list_carries_on_past_an_unreadable_status(self):
         state = self.factory / ".loop" / "projects" / "app"

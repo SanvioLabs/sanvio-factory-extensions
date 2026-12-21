@@ -23,6 +23,7 @@ spec is SPEC-004 in https://github.com/SanvioLabs/sanvio-factory-skeleton.
 import argparse
 import inspect
 import json
+import math
 import re
 import subprocess
 import sys
@@ -84,7 +85,8 @@ def check_values(cfg, name):
     if not isinstance(cfg["test_command"], str):
         raise Refused('test_command in {} must be a command in quotes, or "" to skip the tests'.format(where))
     timeout = cfg["test_timeout"]
-    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
+    if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) \
+            or timeout <= 0:
         raise Refused("test_timeout in {} must be a number of seconds above 0".format(where))
     if not isinstance(cfg["base"], str) or not BRANCH.match(cfg["base"]) or ".." in cfg["base"]:
         raise Refused("base in {} must be a branch name, such as main".format(where))
@@ -114,22 +116,37 @@ def settings(root, name):
     cfg.update(block)
     cfg.update(own)
     check_values(cfg, name)
-    if not cfg.get("worktree_dir"):
-        cfg["worktree_dir"] = str(Path.home() / ".sanvio-loop" / root.resolve().name / name)
+    # Each project checks out in a folder of its own: a projects block's worktree_dir is taken as given, the
+    # factory's gets the project's name added, and with neither it's ~/.sanvio-loop/<factory>/<name>.
+    if not block.get("worktree_dir"):
+        trees = factory.get("worktree_dir")
+        cfg["worktree_dir"] = str(Path(trees).expanduser() / name if trees
+                                  else Path.home() / ".sanvio-loop" / root.resolve().name / name)
     return cfg
+
+
+def read_rules(path, what):
+    try:
+        return path.read_text(encoding="utf-8").rstrip()
+    except UnicodeDecodeError:
+        raise Refused("{} isn't UTF-8 text: save it as UTF-8 and run again".format(what))
+    except OSError:
+        raise Refused("{} can't be read: the factory's rules go in every prompt, so the loop won't start "
+                      "without them".format(what))
 
 
 def preamble(root, folder):
     """The factory's AGENTS.md, then the line that says the project adds to it, then the project's own rules.
     A project's rules file that is a symlink is refused: it could read any file on this machine into a prompt."""
-    text = (Path(root) / "AGENTS.md").read_text(encoding="utf-8").rstrip()
+    text = read_rules(Path(root) / "AGENTS.md", "the factory's AGENTS.md")
     for own in ("AGENTS.md", "CLAUDE.md"):
         path = Path(folder) / own
+        what = "projects/{}/{}".format(Path(folder).name, own)
         if path.is_symlink():
-            raise Refused("projects/{}/{} is a symlink: the loop reads a project's rules only from a plain file "
-                          "in it".format(Path(folder).name, own))
+            raise Refused("{} is a symlink: the loop reads a project's rules only from a plain file in "
+                          "it".format(what))
         if path.is_file():
-            return text + JOIN + path.read_text(encoding="utf-8").rstrip() + "\n\n"
+            return text + JOIN + read_rules(path, what) + "\n\n"
     return text + "\n\n"
 
 
@@ -157,7 +174,8 @@ def stop(root, name):
     folder = state_dir(root, name)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "STOP").write_text("")
-    print("Stop requested for {}. Its loop ends at its next step.".format(name))
+    print("Stop requested for {}. If its loop is running, it ends at its next step; if not, the next run "
+          "starts as usual.".format(name))
     return 0
 
 
@@ -169,11 +187,17 @@ def describe(root, name):
         return "{}: its status file can't be read; it's rewritten on the next run".format(name)
     if status is None:
         return "{}: not run yet".format(name)
-    working = [row for row in status.get("issues", []) if row.get("state") == "working"]
+    running = False
+    try:
+        running = loop.pid_alive(int((state_dir(root, name) / "lock").read_text()))
+    except (OSError, ValueError):
+        pass
+    working = [row for row in status.get("issues", []) if row.get("state") == "working"] if running else []
+    on = {row.get("number") for row in working}
+    waiting = [q for q in status.get("queue", []) if q.get("number") not in on]
     return "{}: {}, {}, {} waiting".format(
-        name, "running" if status.get("running") else "stopped",
-        "on issue #{}".format(working[0]["number"]) if working else "on no issue",
-        len(status.get("queue", [])))
+        name, "running" if running else "stopped",
+        "on issue #{}".format(working[0]["number"]) if working else "on no issue", len(waiting))
 
 
 def listing(root):
