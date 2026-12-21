@@ -259,8 +259,7 @@ class StopAndList(Factory):
         self.assertEqual(self.cli("list")[1].strip(), "app: not run yet")
 
     def test_list_with_no_projects_says_so(self):
-        import shutil
-        shutil.rmtree(self.app)
+        self.app.rename(Path(self.tmp.name) / "app-moved")  # git's read-only objects can't be deleted on Windows
         code, out, _ = self.cli("list")
         self.assertEqual(code, 0)
         self.assertIn("No projects yet", out)
