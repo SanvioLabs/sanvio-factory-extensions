@@ -126,3 +126,99 @@ class FakeAzureDevOps:
         request.send_header("Content-Length", str(len(data)))
         request.end_headers()
         request.wfile.write(data)
+
+
+class Boards:
+    """State behind the fake for the tracker: work items, their tags, states, children and comments. Ported from
+    Sanvio Factory's Boards, with what the skeleton's tracker reads.
+
+    add(id, title, ...) puts a work item in. Its tags are a list; its state a name the type's states map to a
+    category, as Azure Boards' Basic process does. children lists its child work items' ids, as Child links;
+    rank sets its backlog order field, Stack Rank, or Backlog Priority with scrum=True; extra sets any other
+    field. A tag change carrying a stale /rev test gets the 412 a failed JSON Patch test gets; edit_denied makes
+    every change a 403. fail[name] = (status, body) makes that call fail."""
+
+    STATES = {kind: [{"name": "To Do", "category": "Proposed"}, {"name": "Doing", "category": "InProgress"},
+                     {"name": "Done", "category": "Completed"}, {"name": "Removed", "category": "Removed"}]
+              for kind in ("Issue", "Epic", "Feature", "Task")}
+    CHILD = "System.LinkTypes.Hierarchy-Forward"
+
+    def __init__(self, fake, organisation="fabrikam-example", project="Fabrikam Fiber"):
+        self.fake, self.organisation, self.project = fake, organisation, project
+        self.items, self.comments, self.fail = {}, {}, {}
+        self.edit_denied, self.moved_once = False, set()
+        self.states = dict(self.STATES)
+        for name, fn in (("wiql", self.wiql), ("work_items", self.work_items), ("work_item", self.work_item),
+                         ("update_work_item", self.update), ("add_comment", self.add_comment),
+                         ("type_states", self.type_states)):
+            fake.handle(name, self.failing(name, fn))
+
+    def failing(self, name, fn):
+        return lambda call: (*self.fail[name], {}) if name in self.fail else fn(call)
+
+    def add(self, id, title="A work item", description="", tags=(), state="To Do", kind="Issue", assigned=None,
+            children=(), rank=None, scrum=False, **extra):
+        relations = [{"rel": self.CHILD, "url": "https://dev.azure.com/{}/_apis/wit/workItems/{}".format(
+            self.organisation, child), "attributes": {"isLocked": False, "name": "Child"}} for child in children]
+        fields = {"System.Title": title, "System.Description": description, "System.State": state,
+                  "System.WorkItemType": kind, "System.TeamProject": self.project}
+        if tags:
+            fields["System.Tags"] = "; ".join(tags)
+        if assigned:
+            fields["System.AssignedTo"] = {"displayName": assigned.split("@")[0], "uniqueName": assigned}
+        if rank is not None:
+            fields["Microsoft.VSTS.Common.BacklogPriority" if scrum else "Microsoft.VSTS.Common.StackRank"] = rank
+        fields.update(extra)
+        self.items[id] = {"id": id, "rev": 1, "fields": fields, "relations": relations}
+
+    def item_tags(self, id):
+        return [t.strip() for t in (self.items[id]["fields"].get("System.Tags") or "").split(";") if t.strip()]
+
+    def move_once(self, id):
+        """The next change to the work item finds its revision moved, as a commit Azure Repos links by itself
+        moves it."""
+        self.moved_once.add(id)
+
+    def wiql(self, call):
+        found = re.search(r"\[System\.Tags\] CONTAINS '((?:[^']|'')*)'", (call["body"] or {}).get("query", ""))
+        word = found.group(1).replace("''", "'").lower() if found else None
+        ids = [i for i, item in sorted(self.items.items())
+               if word is None or word in (item["fields"].get("System.Tags") or "").lower()]
+        return 200, {"workItems": [{"id": i} for i in ids]}, {}
+
+    def work_items(self, call):
+        ids = [int(i) for i in call["query"].get("ids", "").split(",") if i]
+        if len(ids) > 200:
+            return 400, {"message": "too many ids"}, {}
+        return 200, {"count": len(ids), "value": [self.items[i] for i in ids if i in self.items]}, {}
+
+    def work_item(self, call):
+        item = self.items.get(int(call["params"]["id"])) if call["params"]["id"].isdigit() else None
+        return (200, item, {}) if item else (404, {"message": "not found"}, {})
+
+    def update(self, call):
+        id = int(call["params"]["id"])
+        item = self.items.get(id)
+        if item is None:
+            return 404, {}, {}
+        if self.edit_denied:
+            return 403, {"message": "no permission to edit work items in this area"}, {}
+        if id in self.moved_once:
+            self.moved_once.discard(id)
+            item["rev"] += 1
+        for op in call["body"]:
+            if op["op"] == "test" and op["path"] == "/rev" and op["value"] != item["rev"]:
+                return 412, {"message": "rev mismatch"}, {}
+        for op in call["body"]:
+            if op["op"] in ("add", "replace") and op["path"].startswith("/fields/"):
+                item["fields"][op["path"][len("/fields/"):]] = op["value"]
+        item["rev"] += 1
+        return 200, item, {}
+
+    def add_comment(self, call):
+        self.comments.setdefault(int(call["params"]["id"]), []).append(call["body"]["text"])
+        return 200, {"id": 1}, {}
+
+    def type_states(self, call):
+        states = self.states.get(call["params"]["type"])
+        return (200, {"count": len(states), "value": states}, {}) if states else (404, {}, {})
