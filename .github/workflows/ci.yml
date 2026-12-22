@@ -43,3 +43,10 @@ jobs:
           cp tests/test_projects.py skeleton/tests/
           cd skeleton
           python -m unittest tests.test_projects -v
+      - name: azure-devops, inside the skeleton
+        shell: bash
+        run: |
+          cp scripts/adapters/repo/azure_devops.py skeleton/scripts/adapters/repo/
+          cp tests/fake_azure_devops.py tests/test_azure_devops.py skeleton/tests/
+          cd skeleton
+          python -m unittest tests.test_azure_devops -v
