@@ -591,13 +591,12 @@ class Tracker(AzureSide, adapters_repo.Tracker):
         self.categories = {}  # work item type -> {state -> category}, read once per type
 
     def me(self):
+        """The signed-in account, or "" for a service principal, whose token names none: it takes only work items
+        assigned to nobody."""
         try:
-            who = self.client.identity()
+            return self.client.identity().casefold()
         except AzureDevOpsError as err:
             raise AdapterError("read who is signed in", NAME, err.why or "HTTP {}".format(err.status))
-        if not who:
-            raise AdapterError("read who is signed in", NAME, "az's token names no account")
-        return who.casefold()
 
     def closed(self, raw):
         fields = raw.get("fields") or {}

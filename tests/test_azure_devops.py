@@ -732,6 +732,15 @@ class AzureBoards(OnBoards):
         (self.state / "token").write_text(token_for("Pat@Fabrikam.example"), encoding="utf-8")
         self.assertEqual(self.tracker().me(), "pat@fabrikam.example")
 
+    def test_a_service_principal_is_nobody_and_takes_only_unassigned_items(self):
+        claims = base64.urlsafe_b64encode(json.dumps({"appid": "a", "oid": "o"}).encode()).decode().rstrip("=")
+        (self.state / "token").write_text("x.{}.y".format(claims), encoding="utf-8")
+        self.boards.add(3, tags=["loop-ready"], assigned="pat@fabrikam.example")
+        self.boards.add(4, tags=["loop-ready"])
+        tracker = self.tracker()
+        self.assertEqual(tracker.me(), "")
+        self.assertEqual([i["number"] for i in loop.ready(tracker.ready(), tracker.me(), self.CFG)], [4])
+
     def test_a_failure_is_one_adapter_error_with_no_item_text_or_token(self):
         self.boards.add(3, "Secret title", tags=["loop-ready"])
         self.boards.edit_denied = True
