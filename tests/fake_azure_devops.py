@@ -136,7 +136,16 @@ class Boards:
     category, as Azure Boards' Basic process does. children lists its child work items' ids, as Child links;
     rank sets its backlog order field, Stack Rank, or Backlog Priority with scrum=True; extra sets any other
     field. A tag change carrying a stale /rev test gets the 412 a failed JSON Patch test gets; edit_denied makes
-    every change a 403. fail[name] = (status, body) makes that call fail."""
+    every change a 403. fail[name] = (status, body) makes that call fail.
+
+    For the code host: pull(id, ...) puts a pull request in, in the shape Azure Repos returns, and policy(...) a
+    branch policy. Opening a pull request linked to no work item, or with a description over DESCRIPTION_MOST
+    UTF-16 code units, is refused with a 400, and a second active one from the same branch into the same target
+    with a 409, as Azure Repos does."""
+
+    DESCRIPTION_MOST = 4000
+    BUILD = "0609b952-1397-4640-95ec-e00a01b2c241"
+    REVIEWERS = "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd"
 
     STATES = {kind: [{"name": "To Do", "category": "Proposed"}, {"name": "Doing", "category": "InProgress"},
                      {"name": "Done", "category": "Completed"}, {"name": "Removed", "category": "Removed"}]
@@ -148,9 +157,14 @@ class Boards:
         self.items, self.comments, self.fail = {}, {}, {}
         self.edit_denied, self.moved_once = False, set()
         self.states = dict(self.STATES)
+        self.pulls, self.policies, self.next_pr = {}, [], 100
+        self.project_id, self.repo_id = "p-guid", "r-guid"
         for name, fn in (("wiql", self.wiql), ("work_items", self.work_items), ("work_item", self.work_item),
                          ("update_work_item", self.update), ("add_comment", self.add_comment),
-                         ("type_states", self.type_states)):
+                         ("type_states", self.type_states), ("repository", self.repository),
+                         ("pull_requests", self.pull_requests), ("pull_request", self.pull_request),
+                         ("create_pull_request", self.create_pull_request),
+                         ("policy_configurations", self.policy_configurations)):
             fake.handle(name, self.failing(name, fn))
 
     def failing(self, name, fn):
@@ -222,3 +236,66 @@ class Boards:
     def type_states(self, call):
         states = self.states.get(call["params"]["type"])
         return (200, {"count": len(states), "value": states}, {}) if states else (404, {}, {})
+
+    def web_url(self):
+        return "https://dev.azure.com/{}/{}/_git/web".format(self.organisation, self.project.replace(" ", "%20"))
+
+    def pull(self, id, source="loop/issue-3", target="main", status="active", head="a" * 40, fork=False,
+             closed=None, **more):
+        pr = {"pullRequestId": id, "status": status, "sourceRefName": "refs/heads/" + source,
+              "targetRefName": "refs/heads/" + target, "lastMergeSourceCommit": {"commitId": head},
+              "repository": {"id": self.repo_id, "name": "web", "webUrl": self.web_url(),
+                             "project": {"id": self.project_id, "name": self.project}}}
+        if closed:
+            pr["closedDate"] = closed
+        if fork:
+            pr["forkSource"] = {"name": "refs/heads/" + source, "repository": {"id": "someone-elses"}}
+        pr.update(more)
+        self.pulls[id] = pr
+        return pr
+
+    def policy(self, kind="build", ref="refs/heads/main", repo="r-guid", match="exact", enabled=True,
+               blocking=True, name=None):
+        type_id = {"build": self.BUILD, "reviewers": self.REVIEWERS}.get(kind, kind)
+        self.policies.append({"id": len(self.policies) + 1, "isEnabled": enabled, "isBlocking": blocking,
+                              "type": {"id": type_id, "displayName": name or kind.title()},
+                              "settings": {"scope": [{"refName": ref, "matchKind": match, "repositoryId": repo}]}})
+
+    def repository(self, call):
+        return 200, {"id": self.repo_id, "name": "web", "webUrl": self.web_url(),
+                     "project": {"id": self.project_id, "name": self.project}}, {}
+
+    def pull_request(self, call):
+        pr = self.pulls.get(int(call["params"]["id"])) if call["params"]["id"].isdigit() else None
+        return (200, pr, {}) if pr else (404, {"message": "not found"}, {})
+
+    def pull_requests(self, call):
+        query = call["query"]
+        source = query.get("searchCriteria.sourceRefName")
+        status = query.get("searchCriteria.status", "active")
+        found = [pr for _, pr in sorted(self.pulls.items())
+                 if (source is None or pr.get("sourceRefName") == source)
+                 and (status == "all" or pr.get("status") == status)]
+        found = found[:int(query.get("$top", "101"))]
+        return 200, {"count": len(found), "value": found}, {}
+
+    def create_pull_request(self, call):
+        body = call["body"] or {}
+        if not body.get("workItemRefs"):
+            return 400, {"message": "the fake refuses a pull request linked to no work item"}, {}
+        # Azure Repos counts a description in UTF-16 code units, so a character past U+FFFF counts twice.
+        if len((body.get("description") or "").encode("utf-16-le")) // 2 > self.DESCRIPTION_MOST:
+            return 400, {"message": "description too long"}, {}
+        for pr in self.pulls.values():
+            if pr.get("status") == "active" and pr.get("sourceRefName") == body.get("sourceRefName") and \
+                    pr.get("targetRefName") == body.get("targetRefName"):
+                return 409, {"message": "an active pull request for the source and target branch already exists"}, {}
+        self.next_pr += 1
+        source, target = (body.get(k, "")[len("refs/heads/"):] for k in ("sourceRefName", "targetRefName"))
+        pr = self.pull(self.next_pr, source, target, title=body.get("title"), description=body.get("description"),
+                       workItemRefs=body.get("workItemRefs"))
+        return 201, pr, {}
+
+    def policy_configurations(self, call):
+        return 200, {"count": len(self.policies), "value": self.policies}, {}
+
