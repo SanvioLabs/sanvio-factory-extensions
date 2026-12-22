@@ -24,11 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The skeleton these extensions are tested in, pinned: its scripts/loop.py and tests/test_loop.py.
+      # The skeleton these extensions are tested in, pinned: its scripts/loop.py, scripts/adapters/ and tests/test_loop.py.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SanvioLabs/sanvio-factory-skeleton
-          ref: 5ddb26fb6593fd105278210d74e4330288968749
+          ref: 95af83ff530f61692b21fabddb7322316f65d2f1
           path: skeleton
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
