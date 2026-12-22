@@ -36,6 +36,22 @@ jobs:
           python-version: ${{ matrix.python }}
       - shell: bash
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: each extension.json, as the skeleton's extensions.py reads it
+        shell: bash
+        run: |
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "skeleton/scripts")
+          import extensions
+          for path in sorted(Path(".").glob("*/extension.json")):
+              found = extensions.read_extension(path.read_text(encoding="utf-8"))
+              assert found["name"] == path.parent.name, path
+              for item in found["files"]:
+                  extensions.check_to(item["to"])
+                  assert Path(item["from"]).is_file(), item["from"]
+              print("ok", path)
+          PY
       - name: projects, inside the skeleton
         shell: bash
         run: |
