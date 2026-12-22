@@ -31,7 +31,7 @@ and share nothing: each has its own lock, log and status.
 3. Create the two labels in that project's repo, from inside its folder:
 
    ```bash
-   cd projects/<name> && gh label create loop-ready && gh label create loop:blocked
+   cd projects/<name> && gh label create loop-ready && gh label create loop-blocked
    ```
 
 4. Label an issue there `loop-ready`, then `python3 scripts/projects.py run <name>`

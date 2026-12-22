@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import loop  # noqa: E402
 import projects  # noqa: E402
 import test_loop  # noqa: E402  (the core's stand-in gh and agent)
+from adapters.repo import github  # noqa: E402  (where the loop's gh is, since the skeleton's SPEC-008)
 
 
 def git(where, *args):
@@ -65,7 +66,7 @@ class Factory(unittest.TestCase):
         (self.state / "issues.json").write_text(json.dumps([test_loop.issue(12)]))
         (self.state / "verdict").write_text("PASS")
         os.environ["LOOP_TEST_STATE"] = str(self.state)
-        self.gh = mock.patch.object(loop, "GH", [sys.executable, str(bin_dir / "gh")])
+        self.gh = mock.patch.object(github, "GH", [sys.executable, str(bin_dir / "gh")])
         self.gh.start()
         self.utf8 = mock.patch.dict(os.environ, {"PYTHONUTF8": "1"})
         self.utf8.start()

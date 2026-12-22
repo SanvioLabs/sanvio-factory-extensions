@@ -16,6 +16,6 @@
   },
   "setup": [
     "For each repo in projects/, add a loop.json that sets test_command (\"\" skips the tests); docs/projects.md says what else it may set",
-    "Create the loop-ready and loop:blocked labels in each project's GitHub repo"
+    "Create the loop-ready and loop-blocked labels in each project's GitHub repo"
   ]
 }
