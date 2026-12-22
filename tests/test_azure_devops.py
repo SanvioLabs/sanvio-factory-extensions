@@ -732,6 +732,11 @@ class AzureBoards(OnBoards):
         (self.state / "token").write_text(token_for("Pat@Fabrikam.example"), encoding="utf-8")
         self.assertEqual(self.tracker().me(), "pat@fabrikam.example")
 
+    def test_an_items_last_tag_comes_off(self):
+        self.boards.add(3, tags=["loop-ready"])
+        self.tracker().mark(3, remove=["loop-ready"])
+        self.assertEqual(self.boards.item_tags(3), [])
+
     def test_a_service_principal_is_nobody_and_takes_only_unassigned_items(self):
         claims = base64.urlsafe_b64encode(json.dumps({"appid": "a", "oid": "o"}).encode()).decode().rstrip("=")
         (self.state / "token").write_text("x.{}.y".format(claims), encoding="utf-8")

@@ -710,10 +710,12 @@ class Tracker(AzureSide, adapters_repo.Tracker):
             tags += [t for t in add if t.casefold() not in (k.casefold() for k in tags)]
             if tags == have:
                 return
+            # Azure answers 200 to tags set to "" and leaves them as they were, so the last one goes by a remove.
+            change = {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(tags)} if tags else \
+                {"op": "remove", "path": "/fields/System.Tags"}
             try:
                 self.client.call("update_work_item", id=number, body=[
-                    {"op": "test", "path": "/rev", "value": raw.get("rev")},
-                    {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(tags)}])
+                    {"op": "test", "path": "/rev", "value": raw.get("rev")}, change])
                 return
             except AzureDevOpsError as err:
                 if err.status != 412 or tries == TAG_TRIES:

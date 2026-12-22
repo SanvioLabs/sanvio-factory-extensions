@@ -2,7 +2,10 @@
 
 Newest first.
 
-## 2026-12-22 · azure-devops: a service principal is no longer an error
+## 2026-12-22 · azure-devops: the last tag comes off, and a service principal is no longer an error
+
+An item whose only tag was `loop-ready` kept it after its pull request opened:
+Azure DevOps accepts an empty tag list and ignores it. The tag now comes off.
 
 The loop logged an ERROR at each start when `az` was signed in as a service
 principal, since its token names no account. It now takes work items assigned to
