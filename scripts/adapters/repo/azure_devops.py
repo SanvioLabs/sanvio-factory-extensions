@@ -21,6 +21,8 @@ import urllib.request
 from html.parser import HTMLParser
 from urllib.parse import quote, unquote, urlencode
 
+from adapters import AdapterError, repo as adapters_repo
+
 AzureRepo = collections.namedtuple("AzureRepo", "organisation project repository")
 
 # An organisation's name as Azure DevOps allows it: letters, digits and hyphens, a letter or digit at each end.
@@ -346,7 +348,7 @@ class AzureDevOpsError(Exception):
     a header, which can carry what the request sent."""
 
     def __init__(self, operation, status=None, why=None):
-        self.operation, self.status = operation, status
+        self.operation, self.status, self.why = operation, status, why
         super().__init__("azure-devops {}: {}".format(operation, "HTTP {}".format(status) if status else why))
 
 
@@ -513,4 +515,224 @@ class Client:
             self._ready_at = None
             if left > 0:
                 self.sleep(left)
+
+
+# The tracker and code host, for the skeleton's loop (SPEC-008). Everything above is the client they share.
+
+# The az command the sign-in runs, found on PATH; a test points it at its stand-in, a list to run as it is.
+AZ = "az"
+NAME = "azure-devops"
+# A work item type's state categories that count as closed (Microsoft Learn, "How workflow category states are
+# used"): Resolved is still open, since the change isn't accepted yet.
+CLOSED = ("Completed", "Removed")
+CHILD = "System.LinkTypes.Hierarchy-Forward"  # Microsoft Learn, "Link type reference": a parent's Child link
+# Backlog order: Stack Rank in the Agile, Basic and CMMI processes, Backlog Priority in Scrum (Microsoft Learn,
+# "Backlog priority or stack rank order"). The lower value is taken as nearer the top, which the docs don't state.
+RANKS = ("Microsoft.VSTS.Common.StackRank", "Microsoft.VSTS.Common.BacklogPriority")
+BATCH = 200  # the most ids one batch read takes (Microsoft Learn, "Work Items - List")
+MOST = 1000  # the most work items one list asks for, as GitHub's tracker does
+TAG_TRIES = 3  # reads and tries again when the item's revision moved between the read and the change
+HIDDEN = ("The loop won't take this work item: its description holds text the page doesn't show (an HTML comment "
+          "or hidden markup), which an agent would read and a reviewer of the ticket wouldn't see. Take the "
+          "hidden part out, then replace {blocked} with {ready}.")
+
+
+class AzureSide:
+    """What the tracker and code host share: the client, built at the first call, for the project loop.json's
+    "azure_devops" names ({"organisation": ..., "project": ...}) or else the checkout's Azure Repos origin."""
+
+    NAME = NAME
+    TOOLS = ("az",)
+    SIGN_IN = "az login"
+
+    def where(self):
+        said = self.cfg.get("azure_devops")
+        if said is not None:
+            if not isinstance(said, dict):
+                raise AdapterError("find the project", NAME, "azure_devops in loop.json isn't an object")
+            organisation, project = said.get("organisation"), said.get("project")
+            if not (isinstance(organisation, str) and ORGANISATION.fullmatch(organisation)) or \
+                    not isinstance(project, str) or _name(project) != project:
+                raise AdapterError("find the project", NAME, "azure_devops in loop.json needs an organisation "
+                                                            "and a project, as Azure DevOps names them")
+            repository = said.get("repository")
+            return AzureRepo(organisation, project, repository if isinstance(repository, str) else "")
+        code, out = self.run(["git", "remote", "get-url", "origin"])
+        found = repo_of((out or "").strip()) if code == 0 else None
+        if found is None:
+            raise AdapterError("find the project", NAME, "the origin isn't Azure Repos: set azure_devops in "
+                                                        "loop.json to its organisation and project")
+        return found
+
+    @property
+    def client(self):
+        if getattr(self, "_client", None) is None:
+            # The loop logs the AdapterError each failure becomes, so the client's own line would say it twice.
+            self._client = Client(self.where(), lambda line: None, az=AZ)
+        return self._client
+
+    def ask(self, action, name, **kwargs):
+        """The client's answer to one call, or AdapterError naming action: the status, or why there was none."""
+        try:
+            return self.client.call(name, **kwargs)
+        except AzureDevOpsError as err:
+            raise AdapterError(action, NAME, "HTTP {}".format(err.status) if err.status else err.why)
+
+
+class Tracker(AzureSide, adapters_repo.Tracker):
+    """Azure Boards: tags are the markers, Child links an epic's or feature's children, in backlog order."""
+
+    def __init__(self, run, cfg):
+        super().__init__(run, cfg)
+        self.categories = {}  # work item type -> {state -> category}, read once per type
+
+    def me(self):
+        try:
+            who = self.client.identity()
+        except AzureDevOpsError as err:
+            raise AdapterError("read who is signed in", NAME, err.why or "HTTP {}".format(err.status))
+        if not who:
+            raise AdapterError("read who is signed in", NAME, "az's token names no account")
+        return who.casefold()
+
+    def closed(self, raw):
+        fields = raw.get("fields") or {}
+        kind, state = fields.get("System.WorkItemType"), fields.get("System.State")
+        if kind not in self.categories:
+            found = self.ask("read the states of {}".format(kind), "type_states", type=kind) or {}
+            self.categories[kind] = {s.get("name"): s.get("category") for s in found.get("value") or []
+                                     if isinstance(s, dict)}
+        return self.categories[kind].get(state) in CLOSED
+
+    @staticmethod
+    def tags(raw):
+        return [t.strip() for t in ((raw.get("fields") or {}).get("System.Tags") or "").split(";") if t.strip()]
+
+    def as_item(self, raw):
+        """The work item in the loop's one shape. A tag matching the ready or blocked label in another case is
+        given the label's own, since Azure Boards' tags ignore case and the loop's don't."""
+        fields = raw.get("fields") or {}
+        labels = {self.cfg[key].casefold(): self.cfg[key] for key in ("ready_label", "blocked_label")}
+        who = fields.get("System.AssignedTo")
+        who = who.get("uniqueName") if isinstance(who, dict) else None
+        return adapters_repo.item(raw.get("id"), fields.get("System.Title"),
+                                  markdown_of(fields.get("System.Description")),
+                                  [labels.get(t.casefold(), t) for t in self.tags(raw)],
+                                  [who.casefold()] if isinstance(who, str) and who else [],
+                                  "closed" if self.closed(raw) else "open")
+
+    def read(self, action, ids):
+        """The work items with these ids, every one, in the order asked."""
+        found = {}
+        for start in range(0, len(ids), BATCH):
+            chunk = ",".join(str(i) for i in ids[start:start + BATCH])
+            for raw in (self.ask(action, "work_items", query={"ids": chunk}) or {}).get("value") or []:
+                if isinstance(raw, dict):
+                    found[raw.get("id")] = raw
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise AdapterError(action, NAME, "{} work item{} didn't come back".format(
+                len(missing), "" if len(missing) == 1 else "s"))
+        return [found[i] for i in ids]
+
+    def tagged(self, action, label):
+        # WIQL from loop.json's own label, its quotes doubled as WIQL escapes them: no item's text goes in.
+        query = (  # nosec B608
+            "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Tags] "
+            "CONTAINS '{}' ORDER BY [System.Id]").format(label.replace("'", "''"))
+        found = self.ask(action, "wiql", query={"$top": MOST}, body={"query": query}) or {}
+        ids = [w.get("id") for w in found.get("workItems") or [] if isinstance(w, dict)]
+        # CONTAINS matches part of a tag too, so the tag is matched whole here.
+        return [raw for raw in self.read(action, ids)
+                if label.casefold() in (t.casefold() for t in self.tags(raw)) and not self.closed(raw)]
+
+    def refused(self, raw, item):
+        """item, carrying the blocked label when its description hides text: the loop never takes an item that
+        does, since an agent would read what the ticket's reviewer never saw. The work item is tagged blocked
+        and told why, once, unless it's someone else's to fix; a failure to tag it changes nothing the loop
+        does, and the next poll tries again."""
+        blocked, ready = self.cfg["blocked_label"], self.cfg["ready_label"]
+        if item["state"] != "open" or blocked in item["markers"] or \
+                not hides_text((raw.get("fields") or {}).get("System.Description")):
+            return item
+        item = dict(item, markers=item["markers"] + [blocked])
+        try:
+            if item["assignees"] and self.me() not in item["assignees"]:
+                return item
+            self.mark(item["number"], add=[blocked], remove=[ready])
+            self.comment(item["number"], HIDDEN.format(blocked=blocked, ready=ready))
+        except AdapterError:
+            pass
+        return item
+
+    def ready(self):
+        return [self.refused(raw, self.as_item(raw))
+                for raw in self.tagged("list the ready work items", self.cfg["ready_label"])]
+
+    def blocked(self):
+        return [self.as_item(raw) for raw in self.tagged("list the blocked work items", self.cfg["blocked_label"])]
+
+    def children(self, number):
+        action = "read #{}'s children".format(number)
+        parent = self.ask(action, "work_item", id=number, query={"$expand": "relations"}) or {}
+        ids = []
+        for link in parent.get("relations") or []:
+            if not isinstance(link, dict) or link.get("rel") != CHILD:
+                continue
+            tail = str(link.get("url") or "").rstrip("/").rsplit("/", 1)[-1]
+            if tail.isdigit() and int(tail) not in ids:
+                ids.append(int(tail))
+        raws = self.read(action, ids)
+
+        def rank(raw):
+            fields = raw.get("fields") or {}
+            value = next((fields[f] for f in RANKS if isinstance(fields.get(f), (int, float))), None)
+            return value is None, value or 0, raw.get("id")
+        return [self.refused(raw, self.as_item(raw)) for raw in sorted(raws, key=rank)]
+
+    def state(self, number):
+        raw = self.ask("read #{}'s state".format(number), "work_item", id=number) or {}
+        return "closed" if self.closed(raw) else "open"
+
+    def mark(self, number, add=(), remove=()):
+        """One change to the tags, tested against the revision read, so an edit made in between fails it rather
+        than being overwritten; then it reads again and tries afresh, up to TAG_TRIES times, since Azure Repos
+        links a pushed commit that names the work item by itself. Nothing is sent when the tags are as asked."""
+        action = "change the tags on #{}".format(number)
+        drop = {t.casefold() for t in remove}
+        for tries in range(1, TAG_TRIES + 1):
+            raw = self.ask(action, "work_item", id=number) or {}
+            have = self.tags(raw)
+            tags = [t for t in have if t.casefold() not in drop]
+            tags += [t for t in add if t.casefold() not in (k.casefold() for k in tags)]
+            if tags == have:
+                return
+            try:
+                self.client.call("update_work_item", id=number, body=[
+                    {"op": "test", "path": "/rev", "value": raw.get("rev")},
+                    {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(tags)}])
+                return
+            except AzureDevOpsError as err:
+                if err.status != 412 or tries == TAG_TRIES:
+                    raise AdapterError(action, NAME, "HTTP {}".format(err.status) if err.status else err.why)
+
+    def comment(self, number, text):
+        self.ask("comment on #{}".format(number), "add_comment", id=number, body={"text": text})
+
+    def fields(self, number):
+        """The fields loop.json's "fields" names that the work item has, as Markdown. One holding text its page
+        wouldn't show is refused, naming the field and not its text."""
+        action = "read #{}'s fields".format(number)
+        have = (self.ask(action, "work_item", id=number) or {}).get("fields") or {}
+        out = {}
+        for name in self.cfg.get("fields") or []:
+            value = have.get(name)
+            if value is None:
+                continue
+            if isinstance(value, dict):  # a person, as Azure Boards gives an identity field
+                value = value.get("displayName") or value.get("uniqueName") or ""
+            if isinstance(value, str) and hides_text(value):
+                raise AdapterError(action, NAME, "{} holds text the page doesn't show".format(name))
+            out[name] = markdown_of(value) if isinstance(value, str) else str(value)
+        return out
 
