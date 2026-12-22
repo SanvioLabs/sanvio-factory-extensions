@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-21 · projects: tested against the skeleton's adapters, and loop-blocked
+
+The skeleton's loop now reaches GitHub through `scripts/adapters/repo/`, and
+its blocked label is `loop-blocked`. CI tests `projects` against that release
+(`95af83f`), its tests patch the stand-in `gh` where the loop now keeps it,
+and the setup lines name `loop-blocked`.
+
+**Do:** take the skeleton's release of 2026-12-21 (7) first, then
+`python3 scripts/extensions.py update projects`. Rename the label in each
+project's repo with `gh label edit loop:blocked --name loop-blocked`, or keep
+the old name with `"blocked_label": "loop:blocked"`.
+
 ## 2026-12-21 · projects: separate checkouts, an honest list, and clearer refusals
 
 From an independent review of the extension:
