@@ -583,6 +583,23 @@ class ThroughTheLoop(OnBoards):
         self.assertEqual(self.git, [])
 
 
+class SetupCheck(OnBoards):
+    """scripts/check_setup.py reads Azure Repos' branch policies through the code host loop.json names."""
+
+    def test_a_required_build_on_base_passes_and_an_unreadable_one_warns(self):
+        import check_setup
+        cfg = dict(self.CFG, code_host="azure-devops")
+        self.assertEqual(check_setup.check_protection("main", run=self.run_git, cfg=cfg)[0], "FAIL")
+        self.boards.policy("build")
+        self.assertEqual(check_setup.check_protection("main", run=self.run_git, cfg=cfg),
+                         ("PASS", "protection: main requires a pull request and 1 check", None))
+        self.boards.fail["policy_configurations"] = (401, {})
+        verdict, said, fix = check_setup.check_protection("main", run=self.run_git, cfg=cfg)
+        self.assertEqual(verdict, "WARN")
+        self.assertIn("HTTP 401", said)
+        self.assertIn("Policies", fix)
+
+
 class AzureBoards(OnBoards):
     """SPEC-008 T008: Azure Boards as the loop's tracker."""
 
@@ -728,4 +745,85 @@ class AzureBoards(OnBoards):
         self.boards.fail["wiql"] = (500, {})
         with self.assertRaisesRegex(adapters.AdapterError, "list the ready work items: HTTP 500"):
             self.tracker().ready()
+
+
+class AzureRepos(OnBoards):
+    """SPEC-008 T009: Azure Repos as the loop's code host."""
+
+    URL = "https://dev.azure.com/fabrikam-example/Fabrikam%20Fiber/_git/web/pullrequest/{}"
+
+    def host(self, **cfg):
+        return adapters.load("code_host", "azure-devops", self.run_git, dict(self.CFG, **cfg))
+
+    def test_it_loads_as_a_code_host_for_the_origins_repository(self):
+        host = self.host()
+        self.assertIsInstance(host, adapters.repo.CodeHost)
+        self.assertIsNone(host.open_pr("loop/issue-3"))
+        self.assertEqual(self.git, [["git", "remote", "get-url", "origin"]])
+        self.assertEqual(self.fake.recorded[-1]["path"],
+                         "/fabrikam-example/Fabrikam%20Fiber/_apis/git/repositories/web/pullrequests")
+
+    def test_open_pr_is_the_active_one_from_the_branch_and_never_a_forks(self):
+        self.boards.pull(101, source="loop/issue-4", fork=True)
+        self.boards.pull(102, source="loop/issue-4", status="abandoned")
+        self.assertIsNone(self.host().open_pr("loop/issue-4"))
+        self.boards.pull(103, source="loop/issue-4")
+        self.assertEqual(self.host().open_pr("loop/issue-4"), self.URL.format(103))
+
+    def test_create_pr_links_the_work_item_and_returns_its_link(self):
+        link = self.host().create_pr("main", "loop/issue-3", "Add retry (#3)", "Closes the work item.",
+                                     adapters.repo.item(3, "Add retry", "", [], [], "open"))
+        self.assertEqual(link, self.URL.format(101))
+        (made,) = self.fake.named("create_pull_request")
+        self.assertEqual(made["body"], {"sourceRefName": "refs/heads/loop/issue-3", "targetRefName": "refs/heads/main",
+                                        "title": "Add retry (#3)", "description": "Closes the work item.",
+                                        "workItemRefs": [{"id": "3"}]})
+
+    def test_a_long_description_is_cut_to_fit_counting_as_azure_repos_does(self):
+        body = "\U0001f7e2" + "x" * 5000
+        self.host().create_pr("main", "loop/issue-3", "Add retry (#3)", body,
+                              adapters.repo.item(3, "Add retry", "", [], [], "open"))
+        sent = self.fake.named("create_pull_request")[0]["body"]["description"]
+        self.assertLessEqual(len(sent.encode("utf-16-le")) // 2, 4000)
+        self.assertTrue(sent.startswith("\U0001f7e2xxx"))
+        self.assertIn("`.loop/issue-3/`", sent)
+
+    def test_a_refused_pull_request_is_one_line_with_its_status(self):
+        self.boards.pull(101, source="loop/issue-3")
+        with self.assertRaisesRegex(adapters.AdapterError,
+                                    "^azure-devops could not open a pull request for loop/issue-3: HTTP 409$"):
+            self.host().create_pr("main", "loop/issue-3", "t", "b", adapters.repo.item(3, "t", "", [], [], "open"))
+
+    def test_pr_state_is_open_merged_or_closed_with_its_head_and_when_it_closed(self):
+        self.boards.pull(101)
+        self.boards.pull(102, status="completed", head="b" * 40, closed="2026-12-21T10:20:30.1234567Z")
+        self.boards.pull(103, status="abandoned", closed="2026-12-21T11:00:00Z")
+        host = self.host()
+        self.assertEqual(host.pr_state(self.URL.format(101)), ("open", "a" * 40, None))
+        self.assertEqual(host.pr_state(self.URL.format(102)), ("merged", "b" * 40, "2026-12-21T10:20:30Z"))
+        self.assertEqual(host.pr_state(self.URL.format(103)), ("closed", "a" * 40, "2026-12-21T11:00:00Z"))
+
+    def test_a_link_that_isnt_an_azure_repos_pull_request_is_refused_unsent(self):
+        for link in ("https://github.com/o/r/pull/3", "101", "https://dev.azure.com/x/_git/web/pullrequest/1 x"):
+            with self.subTest(link=link):
+                with self.assertRaisesRegex(adapters.AdapterError, "isn't an Azure Repos pull request"):
+                    self.host().pr_state(link)
+        self.assertEqual(self.fake.named("pull_request"), [])
+
+    def test_protection_is_the_branch_policies_on_base(self):
+        self.assertEqual(self.host().protection("main"), (False, 0))
+        self.boards.policy("reviewers")
+        self.assertEqual(self.host().protection("main"), (True, 0))
+        self.boards.policy("build")
+        self.boards.policy("build", repo=None, ref="refs/heads/", match="prefix")
+        self.boards.policy("build", enabled=False)
+        self.boards.policy("build", blocking=False)
+        self.boards.policy("build", ref="refs/heads/release")
+        self.boards.policy("build", repo="another-repo")
+        self.assertEqual(self.host().protection("main"), (True, 2))
+
+    def test_protection_that_cant_be_read_isnt_unprotected(self):
+        self.boards.fail["policy_configurations"] = (403, {})
+        with self.assertRaisesRegex(adapters.AdapterError, "read main's branch policies: HTTP 403"):
+            self.host().protection("main")
 

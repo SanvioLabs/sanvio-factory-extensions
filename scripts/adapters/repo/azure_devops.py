@@ -337,6 +337,7 @@ CALLS = {
     "pull_requests": _call("GET", "{project}/_apis/git/repositories/{repo}/pullrequests", "7.1"),
     "pull_request": _call("GET", "{project}/_apis/git/repositories/{repo}/pullrequests/{id}", "7.1"),
     "create_pull_request": _call("POST", "{project}/_apis/git/repositories/{repo}/pullrequests", "7.1"),
+    "policy_configurations": _call("GET", "{project}/_apis/policy/configurations", "7.1"),
 }
 # The path names the client fills from the repo it was made for, which a caller can't set.
 FIXED = frozenset(("project", "repo"))
@@ -539,9 +540,11 @@ HIDDEN = ("The loop won't take this work item: its description holds text the pa
 
 class AzureSide:
     """What the tracker and code host share: the client, built at the first call, for the project loop.json's
-    "azure_devops" names ({"organisation": ..., "project": ...}) or else the checkout's Azure Repos origin."""
+    "azure_devops" names ({"organisation": ..., "project": ...}) or else the checkout's Azure Repos origin. The
+    code host needs a repository too: "repository" there, or the origin's."""
 
     NAME = NAME
+    NEEDS_REPOSITORY = False
     TOOLS = ("az",)
     SIGN_IN = "az login"
 
@@ -556,7 +559,8 @@ class AzureSide:
                 raise AdapterError("find the project", NAME, "azure_devops in loop.json needs an organisation "
                                                             "and a project, as Azure DevOps names them")
             repository = said.get("repository")
-            return AzureRepo(organisation, project, repository if isinstance(repository, str) else "")
+            if isinstance(repository, str) and _name(repository) == repository or not self.NEEDS_REPOSITORY:
+                return AzureRepo(organisation, project, repository if isinstance(repository, str) else "")
         code, out = self.run(["git", "remote", "get-url", "origin"])
         found = repo_of((out or "").strip()) if code == 0 else None
         if found is None:
@@ -735,4 +739,94 @@ class Tracker(AzureSide, adapters_repo.Tracker):
                 raise AdapterError(action, NAME, "{} holds text the page doesn't show".format(name))
             out[name] = markdown_of(value) if isinstance(value, str) else str(value)
         return out
+
+
+def utf16_units(text):
+    """text's length as Azure Repos counts it, in UTF-16 code units: a character past U+FFFF is two."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def utf16_head(text, units):
+    """The longest start of text that takes at most units UTF-16 code units, never half a character."""
+    taken = 0
+    for at, char in enumerate(text):
+        taken += 2 if ord(char) > 0xFFFF else 1
+        if taken > units:
+            return text[:at]
+    return text
+
+
+class CodeHost(AzureSide, adapters_repo.CodeHost):
+    """Azure Repos: pull requests, opened linked to their work item, and branch policies as protection. Nothing
+    here completes, approves or votes on one: a person does, as the client's call list ensures."""
+
+    NEEDS_REPOSITORY = True
+    PROTECT = ("In Project settings > Repositories > the repository > Policies, add a branch policy on {} with a "
+               "build validation that's required, so a change needs a pull request and a passing build.")
+    STATE = {"active": "open", "completed": "merged", "abandoned": "closed"}
+    # The most a description takes, in UTF-16 code units, which is how Azure Repos counts it: Sanvio Factory
+    # measured 4,000 code points holding one emoji refused as over 4000 characters (2026-12-21).
+    DESCRIPTION_MOST = 4000
+    BUILD = "0609b952-1397-4640-95ec-e00a01b2c241"  # a build validation policy (Microsoft Learn, "Configurations")
+    LINK = re.compile(r"https://\S+/pullrequest/(\d+)")
+
+    def open_pr(self, branch):
+        found = self.ask("list {}'s pull requests".format(branch), "pull_requests", query={
+            "searchCriteria.sourceRefName": "refs/heads/" + branch, "searchCriteria.status": "active",
+            "$top": 20}) or {}
+        for pr in found.get("value") or []:
+            if isinstance(pr, dict) and not pr.get("forkSource"):  # a fork's branch of the same name isn't ours
+                return self.link(pr)
+        return None
+
+    @staticmethod
+    def link(pr):
+        return "{}/pullrequest/{}".format(str((pr.get("repository") or {}).get("webUrl") or "").rstrip("/"),
+                                          pr.get("pullRequestId"))
+
+    def create_pr(self, base, branch, title, body, item):
+        number = item["number"]
+        cut = ("\n\n*Cut to fit Azure Repos. The whole description is in `.loop/issue-{}/` where the loop ran.*"
+               .format(number))
+        text = body if utf16_units(body) <= self.DESCRIPTION_MOST else \
+            utf16_head(body, self.DESCRIPTION_MOST - utf16_units(cut)) + cut
+        made = self.ask("open a pull request for {}".format(branch), "create_pull_request", body={
+            "sourceRefName": "refs/heads/" + branch, "targetRefName": "refs/heads/" + base, "title": title,
+            "description": text, "workItemRefs": [{"id": str(number)}]}) or {}
+        return self.link(made)
+
+    def pr_state(self, link):
+        found = self.LINK.fullmatch(str(link).strip())
+        if not found:
+            raise AdapterError("read a pull request's state", NAME, "{!r} isn't an Azure Repos pull request".format(
+                str(link)[:200]))
+        action = "read {}'s state".format(link)
+        pr = self.ask(action, "pull_request", id=found.group(1)) or {}
+        state = self.STATE.get(pr.get("status"))
+        if state is None:
+            raise AdapterError(action, NAME, "its status isn't active, completed or abandoned")
+        closed = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z", str(pr.get("closedDate") or ""))
+        return state, (pr.get("lastMergeSourceCommit") or {}).get("commitId") or "", \
+            closed.group(1) + "Z" if closed else None
+
+    def protection(self, base):
+        """(whether base needs a pull request, how many build validations it requires). Any required branch
+        policy on base means a change goes through a pull request (Microsoft Learn, "Branch policies")."""
+        action = "read {}'s branch policies".format(base)
+        repository = (self.ask(action, "repository") or {}).get("id")
+        found = self.ask(action, "policy_configurations", query={"$top": 1000}) or {}
+        ref = "refs/heads/" + base
+        needs_pr, builds = False, 0
+        for policy in found.get("value") or []:
+            if not isinstance(policy, dict) or policy.get("isEnabled") is not True or \
+                    policy.get("isBlocking") is not True:
+                continue
+            scopes = (policy.get("settings") or {}).get("scope") or []
+            if not any(isinstance(scope, dict) and scope.get("repositoryId") in (None, repository) and (
+                    scope.get("refName") == ref if scope.get("matchKind", "exact").lower() == "exact"
+                    else ref.startswith(str(scope.get("refName") or "\0"))) for scope in scopes):
+                continue
+            needs_pr = True
+            builds += (policy.get("type") or {}).get("id") == self.BUILD
+        return needs_pr, builds
 
