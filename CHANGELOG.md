@@ -2,6 +2,21 @@
 
 Newest first.
 
+## 2026-12-21 · azure-devops: Azure Boards and Azure Repos for the loop
+
+A new extension. With it, your factory's loop takes its work from Azure
+Boards and opens its pull requests in Azure Repos. Sign-in goes through
+`az login` with your organisation's own Microsoft Entra ID, and no token is
+kept. Tags are the loop's labels. Epics and features are worked child by
+child in backlog order. Custom fields you name go into the ticket. A work
+item hiding text the page doesn't show is never taken. The client came from
+Sanvio Factory and is released here under MIT.
+
+**Do:** take the skeleton's release of 2026-12-21 (7) or later, then
+`python3 scripts/extensions.py add azure-devops --from
+https://github.com/SanvioLabs/sanvio-factory-extensions --path azure-devops`,
+and follow the setup lines it prints.
+
 ## 2026-12-21 · projects: tested against the skeleton's adapters, and loop-blocked
 
 The skeleton's loop now reaches GitHub through `scripts/adapters/repo/`, and

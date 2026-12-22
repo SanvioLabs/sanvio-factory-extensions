@@ -9,6 +9,7 @@ turns on with a pull request and can take out the same way.
 
 | Extension | Does |
 |---|---|
+| [`azure-devops/`](azure-devops/) | Runs your factory's loop on Azure Boards and Azure Repos instead of GitHub, or Azure Boards with code on GitHub. Sign-in is your organisation's own, through `az login`. Epics and features are worked child by child in backlog order, and custom fields can go into the ticket. [`docs/azure-devops.md`](docs/azure-devops.md) has how |
 | [`projects/`](projects/) | Lets your factory's loop work issues in your other code repos, not only its own: clone a repo into the factory's `projects/` folder and the loop takes its issues, with your factory's rules in every prompt. [`docs/projects.md`](docs/projects.md) has how |
 
 The skeleton's other extension, workflows, lives in
@@ -22,8 +23,8 @@ From your factory's root, on a machine where `gh` is signed in:
 python3 scripts/extensions.py add projects --from https://github.com/SanvioLabs/sanvio-factory-extensions --path projects
 ```
 
-That opens a pull request in your factory that copies the extension's files
-in. Merge it, then do the setup lines it prints. `remove projects` takes it
+Or `add azure-devops ... --path azure-devops` for Azure DevOps. That opens a
+pull request in your factory that copies the extension's files in. Merge it, then do the setup lines it prints. `remove projects` takes it
 out the same way. Your factory's `scripts/loop.py` needs to be from the
 skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 
@@ -41,6 +42,12 @@ cp scripts/projects.py skeleton/scripts/
 cp tests/test_projects.py skeleton/tests/
 cd skeleton && python3 -m unittest tests.test_projects
 ```
+
+For `azure-devops`, copy `scripts/adapters/repo/azure_devops.py` into the
+skeleton's `scripts/adapters/repo/`, and `tests/test_azure_devops.py` and
+`tests/fake_azure_devops.py` into its `tests/`, then run
+`python3 -m unittest tests.test_azure_devops`. Nothing reaches Azure DevOps:
+the tests run against a fake on `127.0.0.1`.
 
 ## Support
 
