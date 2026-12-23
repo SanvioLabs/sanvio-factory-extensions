@@ -591,13 +591,12 @@ class Tracker(AzureSide, adapters_repo.Tracker):
         self.categories = {}  # work item type -> {state -> category}, read once per type
 
     def me(self):
+        """The signed-in account, or "" for a service principal, whose token names none: it takes only work items
+        assigned to nobody."""
         try:
-            who = self.client.identity()
+            return self.client.identity().casefold()
         except AzureDevOpsError as err:
             raise AdapterError("read who is signed in", NAME, err.why or "HTTP {}".format(err.status))
-        if not who:
-            raise AdapterError("read who is signed in", NAME, "az's token names no account")
-        return who.casefold()
 
     def closed(self, raw):
         fields = raw.get("fields") or {}
@@ -711,10 +710,12 @@ class Tracker(AzureSide, adapters_repo.Tracker):
             tags += [t for t in add if t.casefold() not in (k.casefold() for k in tags)]
             if tags == have:
                 return
+            # Azure answers 200 to tags set to "" and leaves them as they were, so the last one goes by a remove.
+            change = {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(tags)} if tags else \
+                {"op": "remove", "path": "/fields/System.Tags"}
             try:
                 self.client.call("update_work_item", id=number, body=[
-                    {"op": "test", "path": "/rev", "value": raw.get("rev")},
-                    {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(tags)}])
+                    {"op": "test", "path": "/rev", "value": raw.get("rev")}, change])
                 return
             except AzureDevOpsError as err:
                 if err.status != 412 or tries == TAG_TRIES:
