@@ -1,0 +1,89 @@
+# The monthly release, as docs/maintaining.md in SanvioLabs/sanvio-factory sets it out. Work merges to staging.
+# On the Tuesday a week before the month's last Tuesday, cut opens a pull request from staging to main with
+# draft notes. A person tests it, edits the notes and merges it: nothing here merges. publish then tags the
+# version and puts the notes on the Releases page.
+# Only SanvioLabs/sanvio-factory-extensions runs these jobs: a copy of this repo skips them.
+name: release
+
+on:
+  schedule:
+    - cron: "0 15 * * 2"   # every Tuesday; cut does nothing on the others
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Cut this version now, such as 2027.01"
+        required: true
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  cut:
+    if: github.repository == 'SanvioLabs/sanvio-factory-extensions' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # the release branch
+      pull-requests: write
+      actions: write         # start the checks: GitHub starts none on a pull request a workflow opened
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ASKED: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open the release pull request
+        run: |
+          version="${ASKED:-$(python3 .github/release.py version)}"
+          if [ -z "$version" ]; then echo "Not the day a release is cut."; exit 0; fi
+          case "$version" in
+            20[0-9][0-9].[0-9][0-9]) ;;
+            *) echo "::error::$version isn't a version such as 2027.01"; exit 1 ;;
+          esac
+          branch="release/$version"
+          if git show-ref --quiet "refs/remotes/origin/$branch" "refs/tags/$version"; then
+            echo "$version is already cut."; exit 0
+          fi
+          if git diff --quiet origin/main HEAD; then echo "Nothing on staging that main lacks."; exit 0; fi
+          git show origin/main:CHANGELOG.md > "$RUNNER_TEMP/old.md"
+          python3 .github/release.py notes "$RUNNER_TEMP/old.md" CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$(git rev-parse HEAD)" --silent
+          gh pr create --base main --head "$branch" --title "Release $version" --body-file "$RUNNER_TEMP/notes.md"
+          for checks in ci.yml; do gh workflow run "$checks" --ref "$branch"; done
+
+  publish:
+    # A pull request from a fork can name its branch release/ too, so the head has to be this repo's.
+    if: >-
+      github.repository == 'SanvioLabs/sanvio-factory-extensions' && github.event.pull_request.merged
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write        # the tag and the release
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.head_ref }}
+      NOTES: ${{ github.event.pull_request.body }}
+      MERGED: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - name: Tag it and publish the notes
+        run: |
+          version="${BRANCH#*/}"
+          if ! [[ $version =~ ^20[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
+            echo "::error::$BRANCH merged to main, but $version isn't a version such as 2027.01 or 2027.01.1, so nothing was tagged."; exit 1
+          fi
+          printf '%s' "$NOTES" | python3 -c 'import re, sys; print(re.sub(r"<!--.*?-->\s*", "", sys.stdin.read(), flags=re.S))' > notes.md
+          gh release create "$version" --target "$MERGED" --title "$version" --notes-file notes.md
+      - name: Bring main back into staging
+        # So a fix made on the release or hotfix branch reaches staging, and the next release merges cleanly.
+        run: |
+          gh pr create --base staging --head main --title "Bring ${BRANCH#*/} back into staging" \
+            --body "Merge this with a merge commit, never a squash."

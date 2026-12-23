@@ -4,11 +4,26 @@ on:
   pull_request:
   push:
     branches: [main, staging]
+  workflow_dispatch:   # release.yml starts this on a release branch
 
 permissions:
   contents: read
 
 jobs:
+  # main changes only by a release or an urgent fix. A copy of this repo skips the check.
+  gate:
+    name: main takes releases only
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The branch is a release or an urgent fix
+        if: >-
+          github.repository == 'SanvioLabs/sanvio-factory-extensions' && github.base_ref == 'main'
+          && !((startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))
+          && github.event.pull_request.head.repo.full_name == github.repository)
+        run: |
+          echo "::error::Work goes to staging. Only a release/ or hotfix/ branch of this repo merges to main."
+          exit 1
+
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -52,6 +67,8 @@ jobs:
                   assert Path(item["from"]).is_file(), item["from"]
               print("ok", path)
           PY
+      - name: the monthly release's dates and notes
+        run: python -m unittest tests.test_release -v
       - name: projects, inside the skeleton
         shell: bash
         run: |
