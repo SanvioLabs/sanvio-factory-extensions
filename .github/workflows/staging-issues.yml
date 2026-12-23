@@ -1,0 +1,37 @@
+# GitHub closes an issue a pull request says it fixes only when that pull request merges to main, and work
+# merges to staging first. This closes them then. It reads the pull request's text and runs none of its code,
+# so it's safe on pull_request_target, which a fork's or Dependabot's pull request needs to close an issue.
+# Only SanvioLabs/sanvio-factory-extensions runs it: a copy of this repo skips it.
+name: staging issues
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [staging]
+
+permissions:
+  issues: write
+
+jobs:
+  close:
+    if: github.repository == 'SanvioLabs/sanvio-factory-extensions' && github.event.pull_request.merged
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BODY: ${{ github.event.pull_request.body }}
+      NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Close the issues it fixes
+        run: |
+          python3 - <<'PY' > numbers.txt
+          import os, re
+          words = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? +#(\d+)\b"
+          print("\n".join(dict.fromkeys(re.findall(words, os.environ["BODY"], re.I))))
+          PY
+          while read -r issue; do
+            [ -n "$issue" ] || continue
+            if [ "$(gh api "repos/$GH_REPO/issues/$issue" -q 'select(.pull_request | not) | .state')" = open ]; then
+              gh issue close "$issue" --comment "Merged to staging in #$NUMBER. It reaches main with the next monthly release."
+            fi
+          done < numbers.txt
