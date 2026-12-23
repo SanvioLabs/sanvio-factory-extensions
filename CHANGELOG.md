@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-22 · azure-devops: the last tag comes off, and a service principal is no longer an error
+
+An item whose only tag was `loop-ready` kept it after its pull request opened:
+Azure DevOps accepts an empty tag list and ignores it. The tag now comes off.
+
+The loop logged an ERROR at each start when `az` was signed in as a service
+principal, since its token names no account. It now takes work items assigned to
+nobody and says nothing, as `docs/azure-devops.md` explains.
+
+**Do:** `python3 scripts/extensions.py update azure-devops`.
+
 ## 2026-12-21 · azure-devops: Azure Boards and Azure Repos for the loop
 
 A new extension. With it, your factory's loop takes its work from Azure
