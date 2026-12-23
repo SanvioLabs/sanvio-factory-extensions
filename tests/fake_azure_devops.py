@@ -224,8 +224,13 @@ class Boards:
             if op["op"] == "test" and op["path"] == "/rev" and op["value"] != item["rev"]:
                 return 412, {"message": "rev mismatch"}, {}
         for op in call["body"]:
-            if op["op"] in ("add", "replace") and op["path"].startswith("/fields/"):
-                item["fields"][op["path"][len("/fields/"):]] = op["value"]
+            if not op["path"].startswith("/fields/"):
+                continue
+            name = op["path"][len("/fields/"):]
+            if op["op"] == "remove":
+                item["fields"].pop(name, None)
+            elif name != "System.Tags" or op["value"]:  # Azure leaves the tags as they were when they're set to ""
+                item["fields"][name] = op["value"]
         item["rev"] += 1
         return 200, item, {}
 

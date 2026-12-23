@@ -28,6 +28,10 @@ That identity needs:
   requests.
 - **On the work items' area:** Edit work items in this node.
 
+A service principal works too, and is what the skeleton's container signs in
+as. Add it to the organisation as a user with Basic access. It has no name an
+assignee could match, so the loop takes only work items assigned to nobody.
+
 ## loop.json
 
 All on Azure DevOps, with the checkout's `origin` on Azure Repos:
