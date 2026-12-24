@@ -52,7 +52,8 @@ that, and so should you.
 
 - Reading changes nothing in your repo or wiki, and runs nothing in them.
 - What the agent reads goes to the AI model you've set up. Check that's allowed
-  for the material first; the skill asks.
+  for the material first. The skill asks, and saves the answer in `answers.md`
+  with the date.
 - The script counts how many people committed and never names them.
 - The notes stay on your machine. Sharing the folder is up to you.
 

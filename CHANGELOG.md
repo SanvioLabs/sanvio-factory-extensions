@@ -43,7 +43,8 @@ A new extension. Ask your agent for a discovery session: it reads a repo and a
 few wiki pages, asks ten plain questions, and writes a report of what fits, what
 doesn't and what to fix first, with three to five draft tickets. A customer can
 run it alone, or with someone leading, and switch between the two. A script
-checks that every row in the report's tables cites a real line, page or answer.
+checks that every row in the report's tables cites a real line, page or answer,
+and that the notes say the AI model was allowed to read the material.
 
 **Do:** `python3 scripts/extensions.py add discovery --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/discovery`.
 

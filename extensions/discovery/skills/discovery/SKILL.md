@@ -28,7 +28,10 @@ read and write. You never change the team's repo or wiki.
 1. **Agree what you may read.** Say you'll read a repo and the pages they
    choose, that nothing is changed, and that notes stay in `.sanvio/` on this
    machine. Say too that what you read goes to the AI model they've set up. Ask
-   whether that's allowed for this material before you open it.
+   whether that's allowed for this material before you open it, and write the
+   answer in `answers.md` under *May the AI model read this material?*: what
+   they said it covers, who said it, by role, and the date. On a no, don't open
+   it.
 2. **Read the repo.** `python3 scripts/discovery.py repo <name> <folder>`,
    usually a clone under `projects/`. Open the facts file it names, then read
    the code around what looks promising.

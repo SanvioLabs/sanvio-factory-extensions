@@ -41,6 +41,8 @@ QUESTIONS = [
     "Where are your written standards and how-to pages, if you have them?",
     "Three months from now, what would make this worth it? A number helps, if you have one.",
 ]
+# What was said about the AI model reading their material. It has its own heading above the questions in answers.md.
+ALLOWED = "May the AI model read this material?"
 SECTIONS = ["In short", "Where the factory fits", "Not a good fit", "What to put in place first", "First tickets",
             "Open questions", "Next step"]
 CITED = {"Where the factory fits": 1, "Not a good fit": 1, "What to put in place first": 0}  # section: fewest rows
@@ -93,6 +95,11 @@ class Session:
         found = {int(n): body.strip() for n, body in zip(parts[1::2], parts[2::2])}
         return {n: body for n, body in found.items() if body}
 
+    def allowed(self):
+        """What answers.md says about the AI model reading their material, or ''."""
+        found = re.search(r"^## " + re.escape(ALLOWED) + r"[ \t]*$(.*?)(?=^## |\Z)", self.read("answers.md") or "", re.S | re.M)
+        return found.group(1).strip() if found else ""
+
     def sources(self):
         text = self.read("sources.json")
         if text is None:
@@ -121,7 +128,7 @@ class Session:
 def blank_answers(name):
     out = ["# Discovery answers: {}".format(name), "",
            "Write each answer under its question, in the person's own words. An empty one hasn't been answered yet.",
-           "\"We don't know\" is an answer.", ""]
+           "\"We don't know\" is an answer.", "", "## " + ALLOWED, "", ""]
     for n, question in enumerate(QUESTIONS, 1):
         out += ["## Q{}. {}".format(n, question), "", ""]
     return "\n".join(out)
@@ -132,6 +139,9 @@ def status(session):
     left = [n for n in range(1, len(QUESTIONS) + 1) if n not in answers]
     out = ["Session {}: {} of {} questions answered.".format(session.name, len(QUESTIONS) - len(left), len(QUESTIONS))]
     out += ["  S{} {}: {} (read {})".format(n, s["kind"], s["what"], s.get("read", "?")) for n, s in enumerate(sources, 1)]
+    if not session.allowed():
+        out.append("  Not saved yet: whether the AI model may read their material. Ask, then write the answer in answers.md "
+                   "under \"## {}\"".format(ALLOWED))
     if not sources:
         out.append("  Nothing read yet. Add a repo: scripts/discovery.py repo {} <folder>".format(session.name))
     if left:
@@ -309,6 +319,9 @@ def check(session):
         return ["report.md isn't written yet"]
     if not sources:
         out.append("no source was read: add a repo or a page first")
+    if not session.allowed():
+        out.append("answers.md: nothing under \"## {}\": ask, and write down what they said, by role and with the "
+                   "date".format(ALLOWED))
     found = sections(report)
     for name in SECTIONS:
         if not found.get(name):
