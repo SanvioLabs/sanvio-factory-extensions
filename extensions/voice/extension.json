@@ -2,10 +2,10 @@
   "name": "voice",
   "description": "Talk to the factory: a local page that listens, answers out loud, says when an issue ends, and starts or stops the loop",
   "files": [
-    {"from": "scripts/voice.py", "to": "scripts/voice.py"},
-    {"from": "scripts/voice.html", "to": "scripts/voice.html"},
-    {"from": "tests/test_voice.py", "to": "tests/test_voice.py"},
-    {"from": "docs/voice.md", "to": "docs/voice.md"}
+    {"from": "extensions/voice/scripts/voice.py", "to": "scripts/voice.py"},
+    {"from": "extensions/voice/scripts/voice.html", "to": "scripts/voice.html"},
+    {"from": "extensions/voice/tests/test_voice.py", "to": "tests/test_voice.py"},
+    {"from": "extensions/voice/docs/voice.md", "to": "docs/voice.md"}
   ],
   "rows": {
     "scripts/README.md": [
