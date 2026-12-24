@@ -83,6 +83,13 @@ jobs:
           cp tests/test_discovery.py skeleton/tests/
           cd skeleton
           python -m unittest tests.test_discovery -v
+      - name: pqc, inside the skeleton
+        shell: bash
+        run: |
+          cp scripts/pqc.py skeleton/scripts/
+          cp tests/test_pqc.py skeleton/tests/
+          cd skeleton
+          python -m unittest tests.test_pqc -v
       - name: azure-devops, inside the skeleton
         shell: bash
         run: |
