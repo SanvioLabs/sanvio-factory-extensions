@@ -1,0 +1,23 @@
+{
+  "name": "voice",
+  "description": "Talk to the factory: a local page that listens, answers out loud, says when an issue ends, and starts or stops the loop",
+  "files": [
+    {"from": "scripts/voice.py", "to": "scripts/voice.py"},
+    {"from": "scripts/voice.html", "to": "scripts/voice.html"},
+    {"from": "tests/test_voice.py", "to": "tests/test_voice.py"},
+    {"from": "docs/voice.md", "to": "docs/voice.md"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`voice.py`](voice.py) | Serves [`voice.html`](voice.html), a page on this machine you talk to: it answers out loud, and starts or stops the loop. From the `voice` extension; [`docs/voice.md`](../docs/voice.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`voice.md`](voice.md) | How to talk to the factory, what it can and can't do, and where the audio goes. From the `voice` extension |"
+    ]
+  },
+  "loop_keys": ["voice"],
+  "setup": [
+    "Run python3 scripts/voice.py, then allow the microphone in the page it opens, in Edge or Chrome",
+    "Read docs/voice.md on where the audio goes before using it for anything confidential"
+  ]
+}

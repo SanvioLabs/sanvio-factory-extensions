@@ -76,6 +76,13 @@ jobs:
           cp tests/test_projects.py skeleton/tests/
           cd skeleton
           python -m unittest tests.test_projects -v
+      - name: voice, inside the skeleton
+        shell: bash
+        run: |
+          cp scripts/voice.py scripts/voice.html skeleton/scripts/
+          cp tests/test_voice.py skeleton/tests/
+          cd skeleton
+          python -m unittest tests.test_voice -v
       - name: review-replies, inside the skeleton
         shell: bash
         run: |

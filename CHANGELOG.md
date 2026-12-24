@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-24 · voice: talk to your factory
+
+A new extension. `python3 scripts/voice.py` opens a page on your own machine
+where you talk to Newton, a cartoon mad scientist. Ask what the loop is doing,
+why an issue is blocked or anything about the factory, and he answers out loud.
+He says when an issue ends. He can start the loop, on your yes, and stop it.
+Everything else he does is reading. In Chrome and Edge, speech is turned into
+text by the browser maker's service, so the audio leaves your machine; typing
+works without it.
+
+**Do:** `python3 scripts/extensions.py add voice --from https://github.com/SanvioLabs/sanvio-factory-extensions --path voice`.
+
 ## 2026-12-24 · review-replies: the loop's pull requests answer their reviews
 
 A new extension. Comment on a pull request the loop opened, and
