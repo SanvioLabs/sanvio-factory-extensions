@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory voice</title>
+<style nonce="__NONCE__">
+:root {
+  --floor: #15233a; --bench: #1d3150; --line: #35537a; --text: #f8f0df; --soft: #a9c6de;
+  --lamp: #f5a95a; --go: #a5d063; --halt: #ff8a73;
+  --sans: "Segoe UI", system-ui, -apple-system, sans-serif; --mono: Consolas, ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--floor); color: var(--text); font: 16px/1.5 var(--sans); }
+.shell { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 100%; }
+main { display: flex; flex-direction: column; align-items: center; padding: 24px; height: 100vh; min-width: 0; }
+header { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+h1 { font-size: 18px; font-weight: 600; margin: 0; }
+h2 { font-size: 14px; font-weight: 600; color: var(--soft); margin: 0 0 8px; }
+label { color: var(--soft); font-size: 14px; display: flex; gap: 8px; align-items: center; cursor: pointer; }
+input[type=checkbox] { accent-color: var(--lamp); width: 16px; height: 16px; }
+#dial { border: 0; background: none; padding: 0; border-radius: 50%; cursor: pointer; margin: 4px 0 12px; flex: none; }
+#dial canvas { display: block; width: min(560px, 58vh, 90vw); height: min(560px, 58vh, 90vw); }
+:focus-visible { outline: 2px solid var(--lamp); outline-offset: 4px; }
+#mode { color: var(--soft); min-height: 24px; text-align: center; }
+#talk { flex: 1; width: 100%; max-width: 640px; overflow-y: auto; padding: 16px 0; }
+#talk p { margin: 0 0 14px; overflow-wrap: anywhere; }
+#talk .you { color: var(--soft); }
+#talk .them { font-size: 19px; line-height: 1.45; }
+#choice { display: flex; gap: 12px; padding-bottom: 16px; }
+form { width: 100%; max-width: 640px; display: flex; gap: 8px; }
+input[type=text] { flex: 1; min-width: 0; background: var(--bench); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 10px 12px; font: inherit; }
+input::placeholder { color: var(--soft); }
+.btn { background: var(--bench); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+  padding: 10px 18px; font: inherit; cursor: pointer; }
+.btn:hover { border-color: var(--soft); }
+.btn.yes { background: var(--lamp); border-color: var(--lamp); color: #1f2f47; font-weight: 600; }
+aside { background: var(--bench); border-left: 1px solid var(--line); padding: 24px; overflow-y: auto; height: 100vh; }
+aside section { margin-bottom: 32px; }
+#power { font-size: 20px; font-weight: 600; margin: 0; }
+#power.on { color: var(--go); }
+#power.lost { color: var(--halt); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+li .n { font-family: var(--mono); color: var(--lamp); margin-right: 8px; }
+li .s { display: block; color: var(--soft); font-size: 14px; }
+li .s.blocked { color: var(--halt); }
+li .s.pr { color: var(--go); }
+li a { color: inherit; }
+.none { color: var(--soft); margin: 0; }
+@media (max-width: 820px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  aside { height: auto; border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <main>
+    <header>
+      <h1 id="name">Factory voice</h1>
+      <label id="freeLabel"><input type="checkbox" id="free"> <span id="freeText">Hands-free</span></label>
+    </header>
+    <button id="dial" aria-label="Talk"><canvas id="face" width="1000" height="1000"></canvas></button>
+    <div id="mode" role="status">Click me or press Space to talk</div>
+    <div id="talk" aria-live="polite"></div>
+    <div id="choice" hidden>
+      <button class="btn yes" id="yes">Yes, start</button><button class="btn" id="no">No</button>
+    </div>
+    <form id="type">
+      <input type="text" id="words" maxlength="2000" autocomplete="off" aria-label="Type instead" placeholder="Or type it here">
+      <button class="btn">Send</button>
+    </form>
+  </main>
+  <aside>
+    <section><h2>Loop</h2><p id="power">Connecting</p></section>
+    <section><h2>Waiting, when it last looked</h2><ul id="queue"></ul></section>
+    <section><h2>Issues</h2><ul id="issues"></ul></section>
+  </aside>
+</div>
+<script nonce="__NONCE__">
+"use strict";
+const $ = id => document.getElementById(id);
+if (location.hash.length > 1) {
+  sessionStorage.setItem("voice-key", location.hash.slice(1));
+  history.replaceState(null, "", "/");
+}
+const key = sessionStorage.getItem("voice-key") || "";
+const Ears = window.SpeechRecognition || window.webkitSpeechRecognition;
+const mouth = window.speechSynthesis;
+let myName = "Newton", mode = "idle", ears = null, asking = 0, waitingYes = false, seen = null, turn = 0;
+
+async function call(path, body) {
+  const res = await fetch(path, {
+    method: body ? "POST" : "GET", headers: {"X-Voice-Key": key, "Content-Type": "application/json"},
+    body: body ? JSON.stringify(body) : undefined});
+  const found = await res.json();
+  if (!res.ok) throw new Error(found.error || "The factory didn't answer.");
+  return found;
+}
+
+function show(next, text) {
+  mode = next;
+  $("mode").textContent = text || {
+    idle: $("free").checked ? `Say "${myName}", then what you want` : Ears ? "Click me or press Space to talk" : "This browser can't listen. Type below, or open it in Edge or Chrome",
+    listening: "Listening", thinking: "Working on it", speaking: "Speaking. Click me to cut in"}[next];
+  $("dial").setAttribute("aria-label", next === "listening" ? "Stop listening" : next === "speaking" ? "Stop speaking" : "Talk");
+}
+
+function write(who, text) {
+  const p = document.createElement("p");
+  p.className = who;
+  p.textContent = text;
+  $("talk").append(p);
+  while ($("talk").children.length > 80) $("talk").firstChild.remove();
+  $("talk").scrollTop = $("talk").scrollHeight;
+}
+
+/* Speaking. The microphone is off while it talks, so it never hears itself say yes. */
+function speak(text, then) {
+  deafen();
+  write("them", text);
+  if (!mouth) return rest(then);
+  mouth.cancel();
+  const mine = ++turn;
+  // Sentence by sentence: Chrome drops a long utterance part way through.
+  const parts = text.match(/[^.!?]+[.!?]*(\s|$)|\S+/g) || [text];
+  const voices = mouth.getVoices().filter(v => v.lang.startsWith("en"));
+  const his = v => /\b(andrew|brian|guy|christopher|eric|roger|steffan|ryan|thomas|william|liam|connor|david|mark|george|james|daniel|alex|male)\b/i.test(v.name);
+  const pick = voices.find(v => his(v) && /natural/i.test(v.name)) || voices.find(his) || voices.find(v => v.default) || voices[0];
+  show("speaking");
+  const next = i => {
+    if (mine !== turn) return;
+    if (i >= parts.length) return rest(then);
+    const u = new SpeechSynthesisUtterance(parts[i]);
+    if (pick) u.voice = pick;
+    u.onboundary = () => { syllable = 1; };
+    u.onend = () => next(i + 1);
+    u.onerror = () => { if (mine === turn) rest(then); };
+    mouth.speak(u);
+  };
+  next(0);
+}
+
+function hush() { turn++; if (mouth) mouth.cancel(); }
+
+/* After speaking: listen for the yes or no it asked for, or go back to hands-free. */
+function rest(then) {
+  show(asking ? "thinking" : "idle");
+  if (then === "listen" && Ears) listen(false);
+  else if ($("free").checked) listen(true);
+}
+
+function deafen() {
+  if (!ears) return;
+  const old = ears;
+  ears = null;
+  old.onresult = old.onend = old.onerror = null;
+  old.abort();
+}
+
+/* Listening. always: hands-free, where only words after the name count. */
+function listen(always) {
+  if (!Ears || mode === "speaking") return;
+  deafen();
+  const e = ears = new Ears();
+  e.lang = navigator.language.startsWith("en") ? navigator.language : "en-US";
+  e.interimResults = true;
+  e.continuous = always;
+  let heard = "", stop = false;
+  e.onresult = event => {
+    const last = event.results[event.results.length - 1];
+    const text = last[0].transcript.trim();
+    if (!last.isFinal) { if (!always) $("mode").textContent = text; return; }
+    if (!always) { heard = text; return; }
+    const at = text.toLowerCase().indexOf(myName.toLowerCase());
+    const rest = at < 0 ? "" : text.slice(at + myName.length).replace(/^[\s,.:!?]+/, "");
+    if (rest) say(rest);
+    else if (at >= 0) { deafen(); listen(false); }
+  };
+  e.onerror = event => {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      stop = true;
+      $("free").checked = false;
+      show("idle", "The microphone is blocked. Allow it in the browser's address bar, or type below");
+    } else if (event.error === "network") {
+      stop = true;
+      $("free").checked = false;
+      show("idle", "The browser's speech service can't be reached. Type below");
+    }
+  };
+  e.onend = () => {
+    if (ears !== e) return;
+    ears = null;
+    if (heard) return say(heard);
+    if (stop) return;
+    show(asking ? "thinking" : "idle");
+    if ($("free").checked) setTimeout(() => { if (!ears && mode !== "speaking" && $("free").checked) listen(true); }, 300);
+  };
+  try { e.start(); } catch (err) { ears = null; return; }
+  if (!always) show("listening");
+}
+
+async function say(text) {
+  hush();
+  deafen();
+  write("you", text);
+  choose(false);
+  asking++;
+  show("thinking");
+  if ($("free").checked) listen(true);  // so "stop the loop" is heard while an answer is on its way
+  let found;
+  try { found = await call("/api/say", {text}); }
+  catch (err) { found = {say: err.message === "Failed to fetch" ? "I've lost the factory. Start scripts/voice.py again." : err.message}; }
+  asking--;
+  choose(!!found.confirm);
+  speak(found.say, found.confirm ? "listen" : "");
+  look();
+}
+
+/* The factory forgets an offer after a minute, so the buttons go then too. */
+let forget = 0;
+function choose(on) {
+  waitingYes = on;
+  $("choice").hidden = !on;
+  clearTimeout(forget);
+  if (on) forget = setTimeout(() => choose(false), 60000);
+}
+
+/* The panel, and speaking up when an issue ends. */
+function rows(list, items, empty) {
+  list.replaceChildren(...(items.length ? items : [Object.assign(document.createElement("li"), {className: "none", textContent: empty})]));
+}
+
+function row(number, title, state, text, href) {
+  const li = document.createElement("li"), n = document.createElement("span");
+  n.className = "n";
+  n.textContent = "#" + number;
+  li.append(n, title);
+  if (text) {
+    const s = document.createElement(href ? "a" : "span");
+    s.className = "s " + (state || "");
+    s.textContent = text;
+    if (href) { s.href = href; s.target = "_blank"; s.rel = "noreferrer"; }
+    li.append(s);
+  }
+  return li;
+}
+
+async function look() {
+  let now;
+  try { now = await call("/api/state"); }
+  catch (err) {
+    $("power").textContent = err.message === "Failed to fetch" ? "Not connected" : err.message;
+    $("power").className = "lost";
+    return;
+  }
+  if ($("name").textContent !== now.name) {
+    myName = now.name;
+    $("name").textContent = document.title = myName;
+    if (mode === "idle") show("idle");
+  }
+  $("power").textContent = now.running ? "Running" : "Not running";
+  $("power").className = now.running ? "on" : "";
+  rows($("queue"), now.queue.slice(0, 8).map(q => row(q.number, q.title)), "Nothing");
+  const states = {pr: "Pull request ready", blocked: "Blocked", skipped: "Skipped", stopped: "Stopped", interrupted: "Interrupted"};
+  rows($("issues"), now.issues.slice(0, 8).map(i => row(i.number, i.title, i.state,
+    i.state === "working" ? `${i.step || "Working"}${i.round ? ", round " + i.round : ""}` : states[i.state] || i.state,
+    /^https:\/\//.test(i.pr || "") ? i.pr : "")), "None yet");
+  const ended = new Map(now.issues.filter(i => i.ended).map(i => [i.number + i.state + i.updated, i.say]));
+  if (seen === null) seen = new Set(ended.keys());
+  // Held while anyone is talking or a yes is awaited, and said at the next quiet look.
+  const news = [...ended].filter(([id]) => !seen.has(id));
+  if (news.length && mode === "idle" && !waitingYes) {
+    news.forEach(([id]) => seen.add(id));
+    speak(news.map(([, text]) => text).join(" "));
+  }
+}
+
+/* Newton: a flat cartoon, drawn as shapes on a 1000 by 1000 canvas and moved a little each frame. There's no
+   picture to load. Parts of his head slide by different amounts as he turns, which is what gives it depth. */
+const pen = $("face").getContext("2d"), still = matchMedia("(prefers-reduced-motion: reduce)");
+const INK = "#1f2f47", SKY = "#6cb1de", TRACE = "#4a90c5", RACK = "#3f7fb6", CREAM = "#f8f0df", FOLD = "#ddd0bd", SKIN = "#f5a95a",
+  SHADE = "#e18f45", BLUE = "#2a75ad", LENS = "#66bfef", BEARD = "#56575e", SHIRT = "#303b4e", SLATE = "#3c4452";
+let syllable = 0;
+const pose = {x: 0, y: 0, tilt: 0, open: 0, blink: 0, brow: 0, gazeX: 0, gazeY: 0, glow: 0, nextBlink: 2, px: 0, py: 0};
+const mix = (a, b, k) => a + (b - a) * k;
+const shape = d => new Path2D(d);
+
+function ink(path, fill, width = 9) {
+  if (fill) { pen.fillStyle = fill; pen.fill(path); }
+  if (width) { pen.strokeStyle = INK; pen.lineWidth = width; pen.stroke(path); }
+}
+function moved(x, y, turnBy, work) { pen.save(); pen.translate(x, y); if (turnBy) pen.rotate(turnBy); work(); pen.restore(); }
+function round(x, y, w, h, r) { const p = new Path2D(); p.roundRect(x, y, w, h, r); return p; }
+function dot(x, y, r, ry = r) { const p = new Path2D(); p.ellipse(x, y, r, ry, 0, 0, Math.PI * 2); return p; }
+
+const ART = {
+  neck: shape("M322 430 L322 600 Q430 690 540 590 L530 500 Z"),
+  neckShade: shape("M322 470 Q400 580 530 560 L535 600 Q430 640 322 540 Z"),
+  shirt: shape("M318 560 Q430 690 545 560 L600 640 L600 1010 L300 1010 L280 640 Z"),
+  collar: shape("M322 574 Q430 672 541 572"),
+  sleeveLeft: shape("M310 500 L178 572 Q96 620 76 780 L60 1010 L370 1010 L345 640 Z"),
+  sleeveRight: shape("M536 520 L676 574 Q742 610 770 700 L800 1010 L556 1010 L570 640 Z"),
+  strapLeft: shape("M232 545 Q196 700 222 900 L262 880 Q238 700 276 522 Z"),
+  strapRight: shape("M608 545 Q660 640 650 780 L690 760 Q700 640 648 562 Z"),
+  lapelLeft: shape("M316 484 L240 622 L300 612 L278 660 L352 850 L340 600 Z"),
+  lapelRight: shape("M535 505 L628 610 L570 622 L604 668 L560 860 L556 600 Z"),
+  coatFold: shape("M178 640 Q212 760 200 1000 M640 790 L584 850 L580 910 M150 760 Q140 860 146 980"),
+  ear: shape("M318 262 Q240 236 232 330 Q236 412 318 404 Z"),
+  earLines: shape("M300 292 Q258 288 262 346 M296 322 Q270 336 292 372"),
+  face: shape("M316 190 Q320 110 460 108 Q606 108 612 190 L616 400 Q612 556 488 560 Q360 552 322 440 Z"),
+  cheek: shape("M322 340 Q326 500 452 556 Q352 540 322 440 Z"),
+  beard: shape("M480 388 Q576 372 584 440 Q590 556 488 560 Q386 548 380 456 Q388 398 480 388 Z"),
+  chinLeft: shape("M412 462 Q408 510 446 512 Q470 506 462 476 Q430 474 412 462 Z"),
+  chinRight: shape("M566 456 Q570 504 536 510 Q512 506 518 476 Q548 470 566 456 Z"),
+  nose: shape("M484 300 Q520 322 548 344 Q576 372 546 392 Q516 408 484 388"),
+  smileLine: shape("M366 448 Q366 414 396 402"),
+  strap: shape("M288 206 Q318 122 372 104 L372 150 Q334 166 306 212 Z"),
+  bridge: shape("M444 108 L514 108 L514 142 L444 142 Z"),
+  heart: shape("M0 13 C-26 -5 -11 -21 0 -7 C11 -21 26 -5 0 13 Z"),
+  flask: shape("M-10 -34 L10 -34 M-7 -33 L-7 -8 L-27 24 Q-30 32 -20 32 L20 32 Q30 32 27 24 L7 -8 L7 -33"),
+  juice: shape("M-14 5 L14 5 L25 25 Q26 29 20 29 L-20 29 Q-26 29 -25 25 Z"),
+  tablet: shape("M768 662 L940 652 Q962 652 956 674 L884 908 Q878 924 860 925 L626 932 Q604 932 612 910 L742 680 Q750 664 768 662 Z"),
+  screen: shape("M772 680 L938 671 L866 906 L634 912 Z"),
+  cloud: shape("M752 252 Q722 252 724 218 Q730 188 762 190 Q772 148 816 150 Q862 150 870 192 Q904 188 906 220 Q904 252 876 252 Z"),
+};
+/* The edge of his hair: valley, tip, valley, tip, from behind the ear over the top to the other temple. */
+const SPIKES = [[280, 352], [188, 340], [212, 280], [146, 224], [204, 208], [170, 140], [244, 144], [214, 76], [296, 90], [286, 28],
+  [364, 60], [400, 8], [436, 46], [488, 8], [512, 50], [588, 26], [582, 74], [664, 84], [630, 118], [694, 188], [642, 186], [680, 250], [616, 262]];
+
+function hair(t, busy) {
+  const path = new Path2D(), at = SPIKES.map(([x, y], i) => {
+    if (i % 2 === 0) return [x, y];
+    const reach = busy ? 1.04 : 1, sway = Math.sin(t * (busy ? 10 : 1.5) + i * 1.7) * (busy ? 7 : 4);
+    return [460 + (x - 460) * reach + sway, 230 + (y - 230) * reach + sway * 0.5];
+  });
+  path.moveTo(...at[0]);
+  for (let i = 1; i < at.length; i++) {
+    const [ax, ay] = at[i - 1], [bx, by] = at[i], lean = i % 2 ? 0.12 : -0.12;
+    path.quadraticCurveTo((ax + bx) / 2 + (by - ay) * lean, (ay + by) / 2 - (bx - ax) * lean, bx, by);
+  }
+  path.lineTo(460, 300); path.closePath();
+  return path;
+}
+
+/* He wears his own picture, and so does that one. */
+function newton(t, depth) {
+  const busy = mode === "thinking", {x, y} = pose;
+  ink(ART.neck, SKIN); ink(ART.neckShade, SHADE, 0);
+  ink(ART.shirt, SHIRT);
+  if (depth < 2) {
+    pen.save(); pen.clip(round(352, 668, 212, 262, 6));
+    pen.fillStyle = "#3a78a8"; pen.fillRect(340, 640, 240, 300);
+    pen.translate(302, 664); pen.scale(0.33, 0.33); newton(t, depth + 1); pen.restore();
+  }
+  ink(ART.collar, null);
+  for (const [coat, strap, lapel] of [["sleeveLeft", "strapLeft", "lapelLeft"], ["sleeveRight", "strapRight", "lapelRight"]]) {
+    ink(ART[coat], CREAM); ink(ART[strap], SLATE); ink(ART[lapel], CREAM);
+  }
+  ink(ART.coatFold, null, 6);
+  if (!depth) {
+    moved(296, 722, 0, () => {
+      ink(dot(0, 0, 62), "#d8402f", 8);
+      pen.fillStyle = CREAM; pen.textAlign = "center"; pen.font = "800 27px 'Segoe UI', system-ui, sans-serif";
+      pen.fillText("I", -19, -17); pen.fillText("THE", 0, 14); pen.fillText("CLOUD", 0, 40);
+      pen.save(); pen.translate(12, -25); pen.fill(ART.heart); pen.restore();
+    });
+    moved(291, 862, 0, () => {
+      ink(dot(0, 0, 54), "#7dab32", 8);
+      pen.fillStyle = CREAM; pen.fill(ART.flask); pen.fillStyle = "#4aa0dc"; pen.fill(ART.juice);
+      pen.strokeStyle = CREAM; pen.lineWidth = 6; pen.stroke(ART.flask);
+    });
+  }
+
+  moved(460 + x * 10, 560 + y * 4, pose.tilt, () => {  // his head, turning about the neck
+    pen.translate(-460, -560);
+    moved(-x * 7, 0, 0, () => {
+      const mane = hair(t, busy && !depth);
+      ink(mane, CREAM);
+      pen.save(); pen.clip(mane); ink(shape("M190 350 L236 262 L262 292 L292 214 L340 240 L330 400 Z"), FOLD, 0); pen.restore();
+    });
+    moved(-x * 6, 0, 0, () => { ink(ART.ear, SKIN); ink(ART.earLines, null, 6); });
+    ink(ART.face, SKIN); ink(ART.cheek, SHADE, 0);
+    pen.save(); pen.clip(ART.face); pen.translate(x * 4, 0); ink(shape("M300 170 Q460 128 640 170 L640 196 Q460 156 300 200 Z"), SHADE, 0); pen.restore();
+    ink(ART.strap, SLATE);
+    moved(x * 9, y * -5, 0, () => {
+      /* Goggles: their glass lights while he's listening. */
+      ink(ART.bridge, SLATE);
+      for (const gx of [404, 556]) {
+        ink(dot(gx, 124, 57, 54), SLATE);
+        ink(dot(gx, 124, 39, 37), "#2a3240", 6);
+        pen.globalAlpha = pose.glow; ink(dot(gx, 124, 36, 34), "#d9f5ff", 0); pen.globalAlpha = 1;
+        pen.strokeStyle = "rgba(255,255,255,0.35)"; pen.lineWidth = 9;
+        pen.stroke(shape(`M${gx - 18} 138 L${gx + 2} 104 M${gx + 2} 142 L${gx + 16} 118`));
+      }
+      /* Brows, one quicker to rise than the other. */
+      pen.fillStyle = SLATE;
+      moved(402, 226 - pose.brow * 13, -0.05, () => ink(shape("M-42 14 Q-38 -18 4 -17 Q42 -14 42 8 Q0 -4 -42 14 Z"), SLATE, 5));
+      moved(552, 220 - pose.brow * 24, 0.05, () => ink(shape("M-38 8 Q-32 -18 4 -17 Q36 -12 40 14 Q2 -4 -38 8 Z"), SLATE, 5));
+    });
+    moved(x * 7, y * -4, 0, () => {
+      ink(ART.beard, BEARD);
+      ink(ART.chinLeft, SKIN, 0); ink(ART.chinRight, SKIN, 0);
+      const drop = pose.open * 46;
+      if (drop > 3) {
+        const mouth = shape(`M432 462 Q490 482 550 458 Q544 ${478 + drop} 490 ${482 + drop} Q438 ${480 + drop} 432 462 Z`);
+        ink(mouth, "#7c2a25", 7);
+        pen.save(); pen.clip(mouth); ink(round(430, 452, 124, 27, 6), "#fffaf0", 0); ink(dot(494, 494 + drop, 34, 20), "#e0705c", 0); pen.restore();
+        ink(mouth, null, 7);
+      } else {
+        ink(shape("M432 460 Q490 482 552 456"), null, 8);
+        ink(shape("M464 494 Q490 502 514 492"), null, 6);
+      }
+    });
+    ink(ART.smileLine, null, 6);
+    /* Eyes behind the blue glass. */
+    moved(x * 11, y * -6, 0, () => {
+      ink(shape("M346 288 L282 312"), null, 20);
+      for (const [gx, w, h] of [[406, 124, 104], [570, 112, 102]]) {
+        const frame = round(gx - w / 2, 306 - h / 2, w, h, 26);
+        ink(frame, LENS, 0);
+        pen.save(); pen.clip(frame);
+        pen.fillStyle = "rgba(255,255,255,0.28)"; pen.fill(shape(`M${gx + 14} 240 L${gx + 44} 240 L${gx - 6} 380 L${gx - 36} 380 Z`));
+        const ex = gx + (gx < 500 ? 4 : -10) + pose.gazeX * 15, ey = 306 - pose.gazeY * 12, lid = 1 - pose.blink;
+        if (lid > 0.2) {
+          ink(dot(ex, ey, 20, 24 * lid), INK, 0);
+          if (lid > 0.6) ink(dot(ex + 6, ey - 9, 7), "#ffffff", 0);
+        } else ink(shape(`M${ex - 22} ${ey} Q${ex} ${ey + 10} ${ex + 22} ${ey}`), null, 8);
+        pen.restore();
+        ink(frame, null, 25); pen.strokeStyle = BLUE; pen.lineWidth = 12; pen.stroke(frame);
+      }
+      ink(shape("M468 292 Q490 276 514 290"), null, 24); pen.strokeStyle = BLUE; pen.lineWidth = 11; pen.stroke(shape("M466 293 Q490 276 516 291"));
+    });
+    moved(x * 14, y * -5, 0, () => { ink(ART.nose, SKIN); });
+  });
+}
+
+/* The wall behind him: a server rack, a cloud, and a chip whose traces carry pulses while he thinks. */
+const TRACES = [[[889, 372], [889, 320], [922, 320], [936, 306]], [[889, 408], [930, 408]], [[889, 446], [936, 446], [936, 530]], [[846, 495], [846, 582], [896, 582]],
+  [[784, 495], [784, 548], [716, 548]], [[743, 460], [672, 460], [672, 500]], [[743, 426], [682, 426], [682, 384]], [[770, 353], [770, 310], [706, 310]], [[816, 353], [816, 252]]];
+function wall(t) {
+  const busy = mode === "thinking";
+  pen.fillStyle = SKY; pen.fillRect(0, 0, 1000, 1000);
+  pen.fillStyle = RACK; pen.fillRect(0, 330, 142, 360);
+  pen.fillStyle = SKY;
+  for (const [bx, y] of [[36, 378], [98, 378]]) { pen.globalAlpha = busy && Math.sin(t * 9 + bx) > 0 ? 1 : 0.55; pen.beginPath(); pen.arc(bx, y, 12, 0, 7); pen.fill(); }
+  pen.globalAlpha = 0.55; pen.fillRect(0, 426, 112, 12); pen.fillRect(0, 474, 112, 12); pen.globalAlpha = 1;
+  pen.strokeStyle = TRACE; pen.lineWidth = 8;
+  pen.stroke(shape("M60 258 L112 258 L112 306 M142 482 L204 482 L204 452 M176 522 L236 522 M716 90 L758 104 L758 132"));
+  for (const [cx, cy] of [[204, 438], [704, 88]]) pen.stroke(dot(cx, cy, 13));
+  for (const path of TRACES) {
+    pen.beginPath(); path.forEach((p, i) => i ? pen.lineTo(...p) : pen.moveTo(...p)); pen.stroke();
+    const end = path[path.length - 1];
+    if (end[1] > 260) { pen.fillStyle = SKY; const o = dot(...end, 13); pen.fill(o); pen.stroke(o); }
+  }
+  pen.stroke(round(743, 353, 146, 142, 4));
+  pen.fillStyle = TRACE; pen.textAlign = "center"; pen.font = "400 84px 'Segoe UI', system-ui, sans-serif"; pen.fillText("AI", 816, 454);
+  if (busy) {
+    pen.fillStyle = "#fff8dc";
+    TRACES.forEach((path, n) => {
+      const legs = path.slice(1).map((p, i) => Math.hypot(p[0] - path[i][0], p[1] - path[i][1]));
+      let go = (t * 1.1 + n * 0.29) % 1 * legs.reduce((a, b) => a + b, 0), i = 0;
+      while (i < legs.length - 1 && go > legs[i]) go -= legs[i++];
+      pen.fill(dot(mix(path[i][0], path[i + 1][0], go / legs[i]), mix(path[i][1], path[i + 1][1], go / legs[i]), 10));
+    });
+  }
+  moved(Math.sin(t * 0.5) * 8, 0, 0, () => { pen.fillStyle = "#a9d5ef"; pen.fill(ART.cloud); });
+}
+
+function draw(ms) {
+  const calm = still.matches, t = calm ? 0 : ms / 1000, ease = calm ? 1 : 0.1;
+  const talking = mode === "speaking", hearing = mode === "listening" || ($("free").checked && mode === "idle"), busy = mode === "thinking";
+  syllable *= 0.86;
+  const chatter = talking ? Math.max(0, Math.sin(t * 13) * 0.5 + Math.sin(t * 7.7 + 1) * 0.4 + 0.2) : 0;
+  pose.open += ((talking ? (calm ? 0.5 : Math.min(1, chatter + syllable * 0.5)) : 0) - pose.open) * (calm ? 1 : 0.35);
+  const to = busy ? {x: 0.7, y: 0.7, tilt: 0.05, brow: 0.7, gx: 0.9, gy: 0.9}
+    : mode === "listening" ? {x: -0.2, y: 0, tilt: -0.07, brow: 1, gx: pose.px * 0.6, gy: pose.py * 0.5}
+    : talking ? {x: Math.sin(t * 0.9) * 0.6, y: Math.sin(t * 1.7) * 0.6, tilt: Math.sin(t * 1.1) * 0.035, brow: 0.2 + chatter * 0.6, gx: 0, gy: 0}
+    : {x: pose.px * 0.8, y: pose.py * 0.7, tilt: Math.sin(t * 0.6) * 0.012, brow: 0, gx: pose.px, gy: pose.py};
+  for (const [key, want] of [["x", to.x], ["y", to.y], ["tilt", to.tilt], ["brow", to.brow]]) pose[key] += (want - pose[key]) * ease;
+  pose.gazeX += (to.gx - pose.gazeX) * 0.18; pose.gazeY += (to.gy - pose.gazeY) * 0.18;
+  pose.glow += ((hearing ? 0.8 + 0.2 * Math.sin(t * 4) : 0) - pose.glow) * ease;
+  if (t > pose.nextBlink) pose.nextBlink = t + 2.2 + Math.random() * 3.5;
+  const left = pose.nextBlink - t;
+  pose.blink = !calm && left < 0.16 ? Math.sin(left / 0.16 * Math.PI) : 0;
+
+  pen.clearRect(0, 0, 1000, 1000);
+  pen.lineCap = pen.lineJoin = "round";
+  pen.save(); pen.translate(20, 20); pen.scale(0.96, 0.96);
+  pen.save(); pen.clip(dot(500, 500, 500));
+  wall(t);
+  moved(0, Math.sin(t * 1.4) * 4, 0, () => {
+    newton(t, 0);
+    moved(0, Math.sin(t * 1.1) * 5, 0, () => {
+      ink(ART.tablet, SLATE); ink(ART.screen, busy ? "#4b6b8c" : "#444d5d", 0);
+      for (const [fx, fy] of [[872, 796], [846, 838], [824, 880], [812, 920]]) moved(fx, fy, -0.16, () => ink(round(-52, -23, 170, 46, 23), SKIN, 8));
+    });
+  });
+  pen.restore();
+  /* A ring that widens with each beat while he listens. */
+  pen.strokeStyle = CREAM; pen.lineWidth = 6 + pose.glow * 10; pen.globalAlpha = 0.35 + pose.glow * 0.65; pen.stroke(dot(500, 500, 500));
+  pen.restore(); pen.globalAlpha = 1;
+  requestAnimationFrame(draw);
+}
+document.addEventListener("pointermove", event => {
+  const box = $("face").getBoundingClientRect();
+  pose.px = Math.max(-1, Math.min(1, (event.clientX - box.left - box.width / 2) / 500));
+  pose.py = Math.max(-1, Math.min(1, (box.top + box.height * 0.4 - event.clientY) / 400));
+});
+
+function press() {
+  if (mode === "speaking") { hush(); return rest(waitingYes ? "listen" : ""); }
+  if (mode === "listening") { if (ears) ears.stop(); return; }
+  if (Ears) listen(false); else $("words").focus();
+}
+$("dial").onclick = press;
+$("yes").onclick = () => say("yes");
+$("no").onclick = () => say("no");
+$("type").onsubmit = event => {
+  event.preventDefault();
+  const text = $("words").value.trim();
+  $("words").value = "";
+  if (text) say(text);
+};
+$("free").onchange = () => {
+  if ($("free").checked) listen(true); else deafen();
+  if (mode === "idle" || mode === "listening") show(asking ? "thinking" : "idle");
+};
+document.addEventListener("keydown", event => {
+  if (event.code === "Space" && !event.repeat && !event.target.closest("input, button, a")) { event.preventDefault(); press(); }
+  if (event.key === "Escape") { hush(); if (mode === "speaking") rest(""); }
+});
+if (!Ears) $("freeLabel").hidden = true;
+show("idle");
+look();
+setInterval(look, 3000);
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
