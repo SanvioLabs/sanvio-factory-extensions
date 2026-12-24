@@ -37,9 +37,9 @@ skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`
 and `tests/`. Nothing about an extension lives outside its folder, with one
-exception: [`projects/`](projects/) and [`azure-devops/`](azure-devops/) at the top of
-this repo each hold a copy of that extension's `extension.json`, because a
-factory set up from the 2026.12 skeleton or earlier looks for them there.
+exception: [`projects/`](projects/) at the top of this repo holds a copy of that
+extension's `extension.json`, because a factory set up from the 2026.12 skeleton or
+earlier looks for it there.
 
 ## Tests
 
