@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-24 · pqc: a post-quantum review of your code
+
+A new extension. Ask your agent for a post-quantum review of a repo: it takes
+an inventory of the cryptography, checks each finding in the code, ranks what to
+move first and drafts the tickets. The inventory also comes as a CycloneDX 1.6
+file, and a gate can block new weak cryptography in CI. It measures against
+NIST's October 2026 dates, or NSA's CNSA 2.0 if you ask. It's evidence for a
+compliance conversation, not a certificate, and it sees only what's in the repo.
+
+**Do:** `python3 scripts/extensions.py add pqc --from https://github.com/SanvioLabs/sanvio-factory-extensions --path pqc`.
+
 ## 2026-12-23 · Monthly releases
 
 `main` now changes once a month, on the month's last Tuesday, with a version
