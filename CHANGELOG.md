@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · discovery: find out what the factory could do for a team
+
+A new extension. Ask your agent for a discovery session: it reads a repo and a
+few wiki pages, asks ten plain questions, and writes a report of what fits, what
+doesn't and what to fix first, with three to five draft tickets. A customer can
+run it alone, or with someone leading, and switch between the two. A script
+checks that every row in the report's tables cites a real line, page or answer.
+
+**Do:** `python3 scripts/extensions.py add discovery --from https://github.com/SanvioLabs/sanvio-factory-extensions --path discovery`.
+
 ## 2026-12-23 · Monthly releases
 
 `main` now changes once a month, on the month's last Tuesday, with a version
