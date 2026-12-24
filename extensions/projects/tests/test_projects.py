@@ -234,7 +234,8 @@ class Run(Factory):
         code, _, err = self.cli("run", "app", "--once")
         self.assertEqual(code, 0, err)
         state = self.factory / ".loop" / "projects" / "app"
-        steps = [line.split()[2] for line in (state / "loop.log").read_text().splitlines()]
+        # The step follows the issue. A skeleton from 2026-12-24 on has a level before both, an older one doesn't.
+        steps = [line.split("#12 ")[1].split()[0] for line in (state / "loop.log").read_text().splitlines()]
         self.assertEqual(steps, ["DISCOVER", "SHAPE", "BUILD", "VALIDATE", "SCALE"])
         self.assertFalse((self.app / ".loop").exists())
         self.assertFalse((self.factory / ".loop" / "loop.log").exists())
