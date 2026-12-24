@@ -76,6 +76,13 @@ jobs:
           cp tests/test_projects.py skeleton/tests/
           cd skeleton
           python -m unittest tests.test_projects -v
+      - name: review-replies, inside the skeleton
+        shell: bash
+        run: |
+          cp scripts/replies.py skeleton/scripts/
+          cp tests/test_replies.py skeleton/tests/
+          cd skeleton
+          python -m unittest tests.test_replies -v
       - name: azure-devops, inside the skeleton
         shell: bash
         run: |

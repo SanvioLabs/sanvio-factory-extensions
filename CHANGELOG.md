@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · review-replies: the loop's pull requests answer their reviews
+
+A new extension. Comment on a pull request the loop opened, and
+`python3 scripts/replies.py run <N>` has an agent make the change and draft a
+reply to each comment, runs your tests, and has a second agent check both. You
+read it with `show` and push and post it with `send`. Only comments by people
+who can write to the repo count. It never resolves a thread, approves or merges.
+
+**Do:** `python3 scripts/extensions.py add review-replies --from https://github.com/SanvioLabs/sanvio-factory-extensions --path review-replies`.
+
 ## 2026-12-23 · Monthly releases
 
 `main` now changes once a month, on the month's last Tuesday, with a version

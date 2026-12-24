@@ -11,6 +11,7 @@ turns on with a pull request and can take out the same way.
 |---|---|
 | [`azure-devops/`](azure-devops/) | Runs your factory's loop on Azure Boards and Azure Repos instead of GitHub, or Azure Boards with code on GitHub. Sign-in is your organisation's own, through `az login`. Epics and features are worked child by child in backlog order, and custom fields can go into the ticket. [`docs/azure-devops.md`](docs/azure-devops.md) has how |
 | [`projects/`](projects/) | Lets your factory's loop work issues in your other code repos, not only its own: clone a repo into the factory's `projects/` folder and the loop takes its issues, with your factory's rules in every prompt. [`docs/projects.md`](docs/projects.md) has how |
+| [`review-replies/`](review-replies/) | Answers review comments on the loop's pull requests: makes the change, drafts each reply, checks both, and sends when you say so. [`docs/review-replies.md`](docs/review-replies.md) has how |
 
 The skeleton's other extension, workflows, lives in
 [Sanvio Factory](https://github.com/SanvioLabs/sanvio-factory), beside the files it installs.
@@ -42,6 +43,9 @@ cp scripts/projects.py skeleton/scripts/
 cp tests/test_projects.py skeleton/tests/
 cd skeleton && python3 -m unittest tests.test_projects
 ```
+
+For `review-replies`, copy `scripts/replies.py` and `tests/test_replies.py` the
+same way, then run `python3 -m unittest tests.test_replies`.
 
 For `azure-devops`, copy `scripts/adapters/repo/azure_devops.py` into the
 skeleton's `scripts/adapters/repo/`, and `tests/test_azure_devops.py` and
