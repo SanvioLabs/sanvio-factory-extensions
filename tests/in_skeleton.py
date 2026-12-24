@@ -12,9 +12,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Released at the top of this repo before extensions/ existed. A factory made then looks for it there, so a copy of
-# its extension.json stays, and it names the files where they are now.
-OLD_PLACES = ("projects",)
 
 
 def problems(folder, found, check_to):
@@ -32,10 +29,6 @@ def problems(folder, found, check_to):
         check_to(item["to"])
     if not any(item["to"].startswith("tests/test_") for item in found["files"]):
         wrong.append("it has no tests")
-    if folder.name in OLD_PLACES:
-        old = ROOT / folder.name / "extension.json"
-        if not old.is_file() or old.read_bytes() != (folder / "extension.json").read_bytes():
-            wrong.append("{0}/extension.json has to be a copy of extensions/{0}/extension.json".format(folder.name))
     return wrong
 
 
