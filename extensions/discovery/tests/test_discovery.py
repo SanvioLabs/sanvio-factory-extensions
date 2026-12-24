@@ -84,6 +84,12 @@ class Case(unittest.TestCase):
             text = text.replace(heading, heading + "\nWe said this.\n")
         path.write_text(text, encoding="utf-8")
 
+    def allow(self, said="Yes, all of it. The team lead, 2026-12-24."):
+        path, heading = self.root / "sessions" / "acme" / "answers.md", "## {}\n".format(discovery.ALLOWED)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(heading, text)
+        path.write_text(text.replace(heading, heading + "\n" + said + "\n"), encoding="utf-8")
+
 
 class Sessions(Case):
     def test_it_picks_up_where_it_left_off(self):
@@ -95,6 +101,13 @@ class Sessions(Case):
         code, said = self.run_it("start", "acme")
         self.assertIn("2 of 10", said)
         self.assertIn("Ask next: Q3.", said)
+
+    def test_it_says_when_nobody_has_said_the_model_may_read(self):
+        self.assertIn("Not saved yet: whether the AI model may read", self.run_it("start", "acme")[1])
+        self.allow()
+        self.assertNotIn("Not saved yet", self.run_it("status", "acme")[1])
+        self.assertEqual(discovery.Session("acme").allowed(), "Yes, all of it. The team lead, 2026-12-24.")
+        self.assertIn("0 of 10", self.run_it("status", "acme")[1])  # it isn't one of the ten
 
     def test_a_source_keeps_its_label(self):
         self.run_it("start", "acme")
@@ -159,6 +172,7 @@ class Checking(Case):
         super().setUp()
         self.run_it("start", "acme")
         self.run_it("repo", "acme", str(self.repo))
+        self.allow()
         self.answer(2, 6)
         self.session = discovery.Session("acme")
         self.session.write("report.md", REPORT)
@@ -184,6 +198,11 @@ class Checking(Case):
                           ("[S1 src/app.py:900]", "no such line"), ("[S1 src/app.py:0]", "no such line")):
             with self.subTest(cite):
                 self.assertIn(why, self.wrong("[S1 src/app.py:2]", cite))
+
+    def test_the_model_has_to_be_allowed_to_read(self):
+        path = self.session.dir / "answers.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Yes, all of it. The team lead, 2026-12-24.", ""), encoding="utf-8")
+        self.assertIn(discovery.ALLOWED, self.wrong())
 
     def test_every_row_needs_one(self):
         self.assertIn("cites nothing", self.wrong("[Q6]", "obvious"))
