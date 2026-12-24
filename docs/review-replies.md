@@ -1,0 +1,75 @@
+# Answering reviews
+
+The loop opens a pull request, you comment on it, and then what? With the
+`review-replies` extension, the factory answers: it makes the change you asked
+for, or says why not, and replies to each comment.
+
+```bash
+python3 scripts/replies.py list      # what's waiting
+python3 scripts/replies.py run 34    # prepare an answer to pull request 34
+python3 scripts/replies.py show 34   # read the change and every reply
+python3 scripts/replies.py send 34   # push it and post the replies
+```
+
+Until you `send`, nothing leaves your machine. Or ask your agent to "answer the
+review on 34", and it runs these and asks you before it sends.
+
+## What happens in a run
+
+1. It reads the comments nobody has answered: threads on lines, a review's
+   summary, and the conversation. Resolved threads and approvals are left alone.
+2. An agent makes the changes in the issue's own checkout and drafts a reply to
+   each comment. It can decline, with a reason.
+3. The script runs your `test_command` itself. If you've set none, it says so.
+4. A second agent, which never edits, checks that the change does what was asked
+   and nothing else, and that every reply is true.
+5. If that fails, the first agent is told why and tries again, up to
+   `max_rounds`. If no round passes, the change is thrown away and the log says
+   so.
+
+The whole answer is one commit on top of the pull request. It never forces a
+push, resolves a thread, approves or merges. You do.
+
+## Whose comments count
+
+Only those by people who can write to the repo. On a public repo anyone can
+comment, and a comment is something an agent acts on, so a stranger's is listed
+for you and never shown to an agent.
+
+A review bot counts only when you name it in `loop.json`:
+
+```json
+{"replies": {"trust": ["your-review-bot"]}}
+```
+
+## What people see
+
+Replies are posted from the account `gh` is signed in to, which may be yours.
+Each one ends "Written by the factory's agent", so nobody takes it for you.
+
+## Running it unattended
+
+`run --send` prepares and sends without anyone reading it first. To do that
+whenever the loop looks for work, add a hook to `loop.json`:
+
+```json
+{"hooks": [{"at": "pre:discover", "run": "python3 scripts/replies.py run --send", "timeout": 3600}]}
+```
+
+Try it by hand for a while before you do. The tests and the second agent still
+check every answer, and a person still merges.
+
+## Good to know
+
+- Everything the loop uses, it uses: `agent`, `reader_agent`, `test_command`,
+  `max_rounds`, `max_issue_cost_usd` (for each run) and `log_level`. Its log is
+  `.loop/replies/loop.log`.
+- If someone pushes or comments between `run` and `send`, it stops and asks you
+  to run it again.
+- If you've changed the issue's checkout yourself, it stops rather than touch
+  your work.
+- GitHub only for now. It reads up to 100 threads, reviews and comments on a
+  pull request, and says when there are more.
+- For a pull request you opened yourself, use
+  [Sanvio Factory](https://github.com/SanvioLabs/sanvio-factory)'s
+  `respond-to-review` skill.
