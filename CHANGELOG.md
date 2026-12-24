@@ -12,6 +12,27 @@ who can write to the repo count. It never resolves a thread, approves or merges.
 
 **Do:** `python3 scripts/extensions.py add review-replies --from https://github.com/SanvioLabs/sanvio-factory-extensions --path review-replies`.
 
+## 2026-12-24 · discovery: find out what the factory could do for a team
+
+A new extension. Ask your agent for a discovery session: it reads a repo and a
+few wiki pages, asks ten plain questions, and writes a report of what fits, what
+doesn't and what to fix first, with three to five draft tickets. A customer can
+run it alone, or with someone leading, and switch between the two. A script
+checks that every row in the report's tables cites a real line, page or answer.
+
+**Do:** `python3 scripts/extensions.py add discovery --from https://github.com/SanvioLabs/sanvio-factory-extensions --path discovery`.
+
+## 2026-12-24 · pqc: a post-quantum review of your code
+
+A new extension. Ask your agent for a post-quantum review of a repo: it takes
+an inventory of the cryptography, checks each finding in the code, ranks what to
+move first and drafts the tickets. The inventory also comes as a CycloneDX 1.6
+file, and a gate can block new weak cryptography in CI. It measures against
+NIST's October 2026 dates, or NSA's CNSA 2.0 if you ask. It's evidence for a
+compliance conversation, not a certificate, and it sees only what's in the repo.
+
+**Do:** `python3 scripts/extensions.py add pqc --from https://github.com/SanvioLabs/sanvio-factory-extensions --path pqc`.
+
 ## 2026-12-23 · Monthly releases
 
 `main` now changes once a month, on the month's last Tuesday, with a version
