@@ -1,0 +1,28 @@
+{
+  "name": "pqc",
+  "description": "Review a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography",
+  "files": [
+    {"from": "scripts/pqc.py", "to": "scripts/pqc.py"},
+    {"from": "skills/pqc-review/SKILL.md", "to": "skills/pqc-review/SKILL.md"},
+    {"from": "docs/pqc.md", "to": "docs/pqc.md"},
+    {"from": "tests/test_pqc.py", "to": "tests/test_pqc.py"}
+  ],
+  "rows": {
+    "AGENTS.md": [
+      "| [`skills/pqc-review/SKILL.md`](skills/pqc-review/SKILL.md) | A post-quantum review of a repo, a cryptography inventory (CBOM), or asked whether code is quantum safe |"
+    ],
+    "skills/README.md": [
+      "| [`pqc-review/`](pqc-review/) | Reviews a repo's cryptography for what a quantum computer would break, and drafts the tickets. From the `pqc` extension |"
+    ],
+    "scripts/README.md": [
+      "| [`pqc.py`](pqc.py) | Finds the cryptography in a repo: `scan`, `baseline`, `gate`. From the `pqc` extension; [`docs/pqc.md`](../docs/pqc.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`pqc.md`](pqc.md) | How to run a post-quantum review, what the priorities mean, and what it can't see. From the `pqc` extension |"
+    ]
+  },
+  "setup": [
+    "Ask your agent for a post-quantum review of a repo under projects/, or run python3 scripts/pqc.py scan projects/<name>",
+    "To block new weak cryptography in a repo, run scripts/pqc.py baseline on it, commit pqc-baseline.json there, and run scripts/pqc.py gate in its CI"
+  ]
+}

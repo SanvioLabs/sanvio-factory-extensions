@@ -1,0 +1,89 @@
+# Post-quantum review
+
+The `pqc` extension finds the cryptography in a repo, says what a large quantum
+computer would break, and helps you plan the move. A script takes the
+inventory, a skill turns it into a review with draft tickets, and a gate stops
+new weak cryptography from going in.
+
+It gives you evidence for a compliance conversation. It doesn't certify
+anything.
+
+## Run a review
+
+Ask your agent for a "post-quantum review of projects/app". The
+[`pqc-review`](../skills/pqc-review/SKILL.md) skill runs the scan, reads the
+code behind each finding, asks how long your data must stay secret, and drafts
+tickets for you to choose from.
+
+Or run only the scan:
+
+```bash
+python3 scripts/pqc.py scan projects/app
+python3 scripts/pqc.py scan projects/app --profile cnsa2
+```
+
+It writes three files to `.sanvio/pqc/app/`, which git ignores:
+
+| File | For |
+|---|---|
+| `report.md` | You: what was found, where, and what to move to |
+| `cbom.json` | Other tools: a CycloneDX 1.6 inventory, often called a CBOM |
+| `findings.json` | The skill |
+
+Treat all three as sensitive. They list your weak points.
+
+## What the priorities mean
+
+| Priority | Means |
+|---|---|
+| urgent | Weak or exposed today: a private key in the repo, DES, TLS 1.0, RSA under 2048 bits |
+| high | RSA encryption, Diffie-Hellman, elliptic-curve key exchange, and key pairs that may be used for either. Traffic recorded now can be opened later |
+| medium | Signatures, TLS 1.2, MD5 and SHA-1, and early versions of the new algorithms |
+| low | Anything in tests, and SHA-256 under CNSA 2.0 |
+
+AES-128 and SHA-256 are fine under NIST. CNSA 2.0 asks for AES-256 and SHA-384
+or larger.
+
+## Stop new weak cryptography
+
+```bash
+python3 scripts/pqc.py baseline projects/app   # accept what's there today
+python3 scripts/pqc.py gate projects/app       # exit 1 on anything new
+```
+
+Commit the `pqc-baseline.json` it writes in that repo, then run the gate in
+that repo's CI. It counts uses in each file, so moving code around doesn't trip
+it, and it leaves tests alone. The baseline names your weak points too, so
+think before committing one to a public repo.
+
+To accept one line, say why on that line: `# pqc: ignore checksum only`.
+
+## What it can't see
+
+- **Outside the repo:** where TLS ends, your certificates, VPNs, hardware key
+  stores, cloud defaults, and other companies' services. For many teams that's
+  most of it.
+- **Inside libraries,** and algorithms chosen at run time.
+- **Languages without patterns.** It has them for Python, JavaScript,
+  TypeScript, Java, Kotlin, Scala, Go, .NET, C, C++, Rust, Ruby, PHP, Terraform,
+  shell and common config files. In others it finds only keys, token
+  algorithms and names such as AES-128.
+
+It matches patterns, so it's sometimes wrong. The skill's job is to check.
+
+## The standards
+
+- **NIST** is the default, from [IR 8547](https://csrc.nist.gov/pubs/ir/8547/final),
+  October 2026. RSA, elliptic-curve and Diffie-Hellman cryptography are
+  deprecated after 2030 and disallowed after 2035. The most sensitive US
+  federal systems move sooner. NIST suggests ML-KEM-768 as the default for key
+  exchange; ML-DSA-65 for signatures is this extension's choice.
+- **CNSA 2.0** is NSA's stricter set, for US National Security Systems and the
+  products bought for them. New purchases must comply from January 1, 2027,
+  unless otherwise noted.
+
+**Check CNSA 2.0 with NSA before you rely on it.** NSA's site blocks automated
+reading, so that profile was written from search extracts of its
+[FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/1/CSI_CNSA_2.0_FAQ_.PDF)
+and an NSA author's
+[draft TLS profile](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/).

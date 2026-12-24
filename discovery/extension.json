@@ -1,0 +1,28 @@
+{
+  "name": "discovery",
+  "description": "A discovery session that shows a team where the factory could help: reads their repo and wiki, asks ten questions, and writes a sourced report with draft tickets",
+  "files": [
+    {"from": "scripts/discovery.py", "to": "scripts/discovery.py"},
+    {"from": "skills/discovery/SKILL.md", "to": "skills/discovery/SKILL.md"},
+    {"from": "skills/discovery/leading.md", "to": "skills/discovery/leading.md"},
+    {"from": "docs/discovery.md", "to": "docs/discovery.md"},
+    {"from": "tests/test_discovery.py", "to": "tests/test_discovery.py"}
+  ],
+  "rows": {
+    "AGENTS.md": [
+      "| [`skills/discovery/SKILL.md`](skills/discovery/SKILL.md) | A discovery session, or asked what the factory could do for a team, where to start, or whether it's a good fit |"
+    ],
+    "skills/README.md": [
+      "| [`discovery/`](discovery/) | Finds which of a team's work the factory could take on, alone or with someone leading. From the `discovery` extension |"
+    ],
+    "scripts/README.md": [
+      "| [`discovery.py`](discovery.py) | Keeps a discovery session's answers and sources, and checks that its report cites them. From the `discovery` extension; [`docs/discovery.md`](../docs/discovery.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`discovery.md`](discovery.md) | How to run a discovery session, alone or led, and what it gives you. From the `discovery` extension |"
+    ]
+  },
+  "setup": [
+    "Clone the repo you want to look at into projects/, then ask your agent for a discovery session"
+  ]
+}
