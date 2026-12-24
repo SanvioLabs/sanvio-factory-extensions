@@ -51,63 +51,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - shell: bash
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
-      - name: each extension.json, as the skeleton's extensions.py reads it
-        shell: bash
-        run: |
-          python - <<'PY'
-          import sys
-          from pathlib import Path
-          sys.path.insert(0, "skeleton/scripts")
-          import extensions
-          for path in sorted(Path(".").glob("*/extension.json")):
-              found = extensions.read_extension(path.read_text(encoding="utf-8"))
-              assert found["name"] == path.parent.name, path
-              for item in found["files"]:
-                  extensions.check_to(item["to"])
-                  assert Path(item["from"]).is_file(), item["from"]
-              print("ok", path)
-          PY
       - name: the monthly release's dates and notes
         run: python -m unittest tests.test_release -v
-      - name: projects, inside the skeleton
+      - name: each extension, checked and tested inside the skeleton
         shell: bash
-        run: |
-          cp scripts/projects.py skeleton/scripts/
-          cp tests/test_projects.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_projects -v
-      - name: voice, inside the skeleton
-        shell: bash
-        run: |
-          cp scripts/voice.py scripts/voice.html skeleton/scripts/
-          cp tests/test_voice.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_voice -v
-      - name: review-replies, inside the skeleton
-        shell: bash
-        run: |
-          cp scripts/replies.py skeleton/scripts/
-          cp tests/test_replies.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_replies -v
-      - name: discovery, inside the skeleton
-        shell: bash
-        run: |
-          cp scripts/discovery.py skeleton/scripts/
-          cp tests/test_discovery.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_discovery -v
-      - name: pqc, inside the skeleton
-        shell: bash
-        run: |
-          cp scripts/pqc.py skeleton/scripts/
-          cp tests/test_pqc.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_pqc -v
-      - name: azure-devops, inside the skeleton
-        shell: bash
-        run: |
-          cp scripts/adapters/repo/azure_devops.py skeleton/scripts/adapters/repo/
-          cp tests/fake_azure_devops.py tests/test_azure_devops.py skeleton/tests/
-          cd skeleton
-          python -m unittest tests.test_azure_devops -v
+        run: python tests/in_skeleton.py skeleton

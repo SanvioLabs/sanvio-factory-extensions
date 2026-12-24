@@ -2,11 +2,11 @@
   "name": "discovery",
   "description": "A discovery session that shows a team where the factory could help: reads their repo and wiki, asks ten questions, and writes a sourced report with draft tickets",
   "files": [
-    {"from": "scripts/discovery.py", "to": "scripts/discovery.py"},
-    {"from": "skills/discovery/SKILL.md", "to": "skills/discovery/SKILL.md"},
-    {"from": "skills/discovery/leading.md", "to": "skills/discovery/leading.md"},
-    {"from": "docs/discovery.md", "to": "docs/discovery.md"},
-    {"from": "tests/test_discovery.py", "to": "tests/test_discovery.py"}
+    {"from": "extensions/discovery/scripts/discovery.py", "to": "scripts/discovery.py"},
+    {"from": "extensions/discovery/skills/discovery/SKILL.md", "to": "skills/discovery/SKILL.md"},
+    {"from": "extensions/discovery/skills/discovery/leading.md", "to": "skills/discovery/leading.md"},
+    {"from": "extensions/discovery/docs/discovery.md", "to": "docs/discovery.md"},
+    {"from": "extensions/discovery/tests/test_discovery.py", "to": "tests/test_discovery.py"}
   ],
   "rows": {
     "AGENTS.md": [

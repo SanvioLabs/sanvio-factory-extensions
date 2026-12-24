@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · Each extension has its own folder under `extensions/`
+
+An extension's scripts, skills, docs and tests now sit together in
+`extensions/<name>/`, laid out as they land in a factory. What a factory gets is
+unchanged, and `projects` and `azure-devops` still install and update from their
+old paths. `python3 tests/in_skeleton.py <a skeleton clone>` checks and tests
+them all, and a new extension needs no change to CI.
+
+**Do:** nothing. If you link to a file in this repo's `main`, its path has changed.
+
 ## 2026-12-24 · voice: talk to your factory
 
 A new extension. `python3 scripts/voice.py` opens a page on your own machine
@@ -12,7 +22,7 @@ Everything else he does is reading. In Chrome and Edge, speech is turned into
 text by the browser maker's service, so the audio leaves your machine; typing
 works without it.
 
-**Do:** `python3 scripts/extensions.py add voice --from https://github.com/SanvioLabs/sanvio-factory-extensions --path voice`.
+**Do:** `python3 scripts/extensions.py add voice --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/voice`.
 
 ## 2026-12-24 · review-replies: the loop's pull requests answer their reviews
 
@@ -22,7 +32,7 @@ reply to each comment, runs your tests, and has a second agent check both. You
 read it with `show` and push and post it with `send`. Only comments by people
 who can write to the repo count. It never resolves a thread, approves or merges.
 
-**Do:** `python3 scripts/extensions.py add review-replies --from https://github.com/SanvioLabs/sanvio-factory-extensions --path review-replies`.
+**Do:** `python3 scripts/extensions.py add review-replies --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/review-replies`.
 
 ## 2026-12-24 · discovery: find out what the factory could do for a team
 
@@ -32,7 +42,7 @@ doesn't and what to fix first, with three to five draft tickets. A customer can
 run it alone, or with someone leading, and switch between the two. A script
 checks that every row in the report's tables cites a real line, page or answer.
 
-**Do:** `python3 scripts/extensions.py add discovery --from https://github.com/SanvioLabs/sanvio-factory-extensions --path discovery`.
+**Do:** `python3 scripts/extensions.py add discovery --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/discovery`.
 
 ## 2026-12-24 · pqc: a post-quantum review of your code
 
@@ -43,7 +53,7 @@ file, and a gate can block new weak cryptography in CI. It measures against
 NIST's October 2026 dates, or NSA's CNSA 2.0 if you ask. It's evidence for a
 compliance conversation, not a certificate, and it sees only what's in the repo.
 
-**Do:** `python3 scripts/extensions.py add pqc --from https://github.com/SanvioLabs/sanvio-factory-extensions --path pqc`.
+**Do:** `python3 scripts/extensions.py add pqc --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/pqc`.
 
 ## 2026-12-23 · Monthly releases
 

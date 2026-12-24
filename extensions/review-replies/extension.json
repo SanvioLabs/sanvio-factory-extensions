@@ -2,10 +2,10 @@
   "name": "review-replies",
   "description": "Answer review comments on the loop's pull requests: an agent makes the change and drafts each reply, your tests and a second agent check them, and you send",
   "files": [
-    {"from": "scripts/replies.py", "to": "scripts/replies.py"},
-    {"from": "skills/review-replies/SKILL.md", "to": "skills/review-replies/SKILL.md"},
-    {"from": "docs/review-replies.md", "to": "docs/review-replies.md"},
-    {"from": "tests/test_replies.py", "to": "tests/test_replies.py"}
+    {"from": "extensions/review-replies/scripts/replies.py", "to": "scripts/replies.py"},
+    {"from": "extensions/review-replies/skills/review-replies/SKILL.md", "to": "skills/review-replies/SKILL.md"},
+    {"from": "extensions/review-replies/docs/review-replies.md", "to": "docs/review-replies.md"},
+    {"from": "extensions/review-replies/tests/test_replies.py", "to": "tests/test_replies.py"}
   ],
   "rows": {
     "AGENTS.md": [

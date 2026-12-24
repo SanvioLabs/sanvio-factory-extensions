@@ -2,10 +2,10 @@
   "name": "azure-devops",
   "description": "Azure Boards as the loop's tracker and Azure Repos as its code host, signed in through az with your organisation's own Microsoft Entra ID",
   "files": [
-    {"from": "scripts/adapters/repo/azure_devops.py", "to": "scripts/adapters/repo/azure_devops.py"},
-    {"from": "tests/test_azure_devops.py", "to": "tests/test_azure_devops.py"},
-    {"from": "tests/fake_azure_devops.py", "to": "tests/fake_azure_devops.py"},
-    {"from": "docs/azure-devops.md", "to": "docs/azure-devops.md"}
+    {"from": "extensions/azure-devops/scripts/adapters/repo/azure_devops.py", "to": "scripts/adapters/repo/azure_devops.py"},
+    {"from": "extensions/azure-devops/tests/test_azure_devops.py", "to": "tests/test_azure_devops.py"},
+    {"from": "extensions/azure-devops/tests/fake_azure_devops.py", "to": "tests/fake_azure_devops.py"},
+    {"from": "extensions/azure-devops/docs/azure-devops.md", "to": "docs/azure-devops.md"}
   ],
   "rows": {
     "scripts/README.md": [

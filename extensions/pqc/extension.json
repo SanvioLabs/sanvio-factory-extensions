@@ -2,10 +2,10 @@
   "name": "pqc",
   "description": "Review a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography",
   "files": [
-    {"from": "scripts/pqc.py", "to": "scripts/pqc.py"},
-    {"from": "skills/pqc-review/SKILL.md", "to": "skills/pqc-review/SKILL.md"},
-    {"from": "docs/pqc.md", "to": "docs/pqc.md"},
-    {"from": "tests/test_pqc.py", "to": "tests/test_pqc.py"}
+    {"from": "extensions/pqc/scripts/pqc.py", "to": "scripts/pqc.py"},
+    {"from": "extensions/pqc/skills/pqc-review/SKILL.md", "to": "skills/pqc-review/SKILL.md"},
+    {"from": "extensions/pqc/docs/pqc.md", "to": "docs/pqc.md"},
+    {"from": "extensions/pqc/tests/test_pqc.py", "to": "tests/test_pqc.py"}
   ],
   "rows": {
     "AGENTS.md": [

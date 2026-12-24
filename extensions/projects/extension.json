@@ -1,0 +1,21 @@
+{
+  "name": "projects",
+  "description": "Run the loop on each code repo cloned under projects/, with the factory's rules in every prompt and each project's state kept in the factory",
+  "files": [
+    {"from": "extensions/projects/scripts/projects.py", "to": "scripts/projects.py"},
+    {"from": "extensions/projects/tests/test_projects.py", "to": "tests/test_projects.py"},
+    {"from": "extensions/projects/docs/projects.md", "to": "docs/projects.md"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`projects.py`](projects.py) | Runs the loop on a repo cloned under [`projects/`](../projects/): `run <name>`, `stop <name>`, `list`. From the `projects` extension; [`docs/projects.md`](../docs/projects.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`projects.md`](projects.md) | How to put a project's repo on the loop, and what its own `loop.json` may set. From the `projects` extension |"
+    ]
+  },
+  "setup": [
+    "For each repo in projects/, add a loop.json that sets test_command (\"\" skips the tests); docs/projects.md says what else it may set",
+    "Create the loop-ready and loop-blocked labels in each project's GitHub repo"
+  ]
+}

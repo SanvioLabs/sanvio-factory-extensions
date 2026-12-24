@@ -2,9 +2,9 @@
   "name": "projects",
   "description": "Run the loop on each code repo cloned under projects/, with the factory's rules in every prompt and each project's state kept in the factory",
   "files": [
-    {"from": "scripts/projects.py", "to": "scripts/projects.py"},
-    {"from": "tests/test_projects.py", "to": "tests/test_projects.py"},
-    {"from": "docs/projects.md", "to": "docs/projects.md"}
+    {"from": "extensions/projects/scripts/projects.py", "to": "scripts/projects.py"},
+    {"from": "extensions/projects/tests/test_projects.py", "to": "tests/test_projects.py"},
+    {"from": "extensions/projects/docs/projects.md", "to": "docs/projects.md"}
   ],
   "rows": {
     "scripts/README.md": [
