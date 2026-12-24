@@ -6,11 +6,15 @@ Newest first.
 
 An extension's scripts, skills, docs and tests now sit together in
 `extensions/<name>/`, laid out as they land in a factory. What a factory gets is
-unchanged, and `projects` and `azure-devops` still install and update from their
-old paths. `python3 tests/in_skeleton.py <a skeleton clone>` checks and tests
-them all, and a new extension needs no change to CI.
+unchanged. `projects` still installs and updates from its old path too;
+`azure-devops` is only in `extensions/azure-devops`.
+`python3 tests/in_skeleton.py <a skeleton clone>` checks and tests them all, and
+a new extension needs no change to CI.
 
-**Do:** nothing. If you link to a file in this repo's `main`, its path has changed.
+**Do:** if `azure-devops` is on in your factory, change its `path` in `factory.json`
+to `extensions/azure-devops` before you next update it. To add it from a 2026.12
+skeleton, name the source: `python3 scripts/extensions.py add azure-devops --from
+https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/azure-devops`.
 
 ## 2026-12-24 · voice: talk to your factory
 

@@ -12,9 +12,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Released at the top of this repo before extensions/ existed. A factory made then looks for them there, so a copy
-# of each extension.json stays, and it names the files where they are now.
-OLD_PLACES = ("azure-devops", "projects")
+# Released at the top of this repo before extensions/ existed. A factory made then looks for it there, so a copy of
+# its extension.json stays, and it names the files where they are now.
+OLD_PLACES = ("projects",)
 
 
 def problems(folder, found, check_to):
