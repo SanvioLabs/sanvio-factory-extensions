@@ -76,6 +76,13 @@ jobs:
           cp tests/test_projects.py skeleton/tests/
           cd skeleton
           python -m unittest tests.test_projects -v
+      - name: discovery, inside the skeleton
+        shell: bash
+        run: |
+          cp scripts/discovery.py skeleton/scripts/
+          cp tests/test_discovery.py skeleton/tests/
+          cd skeleton
+          python -m unittest tests.test_discovery -v
       - name: pqc, inside the skeleton
         shell: bash
         run: |
