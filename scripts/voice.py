@@ -178,11 +178,12 @@ class Factory:
                                   stdin=subprocess.DEVNULL, **quiet())
         except (OSError, subprocess.TimeoutExpired):
             return None, None, "The loop's dry run didn't finish, so I can't tell what it would take."
+        # A log line's level comes after its time since 2026-12-24. A skeleton from before has none.
         for line in done.stdout.splitlines():
-            found = re.match(r'^\S+ #(\d+) DISCOVER would pick "(.*)"$', line)
+            found = re.match(r'^\S+ (?:INFO )?#(\d+) DISCOVER would pick "(.*)"$', line)
             if found:
                 return int(found.group(1)), found.group(2), None
-        why = [m.group(1) for m in (re.match(r"^\S+ \S+ ERROR (.*)$", x) for x in done.stdout.splitlines()) if m]
+        why = [m.group(1) for m in (re.match(r"^\S+ (?:ERROR \S+|\S+ ERROR) (.*)$", x) for x in done.stdout.splitlines()) if m]
         if why:
             return None, None, "The loop can't look for work: " + sentence(why[-1][:300])
         if done.returncode:

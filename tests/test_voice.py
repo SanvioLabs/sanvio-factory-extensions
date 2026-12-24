@@ -143,8 +143,13 @@ class Talking(unittest.TestCase):
         self.ready("2026-12-24T09:00:00 - IDLE nothing ready")
         self.assertEqual(self.voice.hear("start the loop"), {"say": "Nothing is ready for the loop.", "confirm": False})
         self.assertIn("Issue 9 isn't ready", self.voice.hear("work on issue 9")["say"])
-        self.ready("2026-12-24T09:00:00 - ERROR gh is not signed in")
-        self.assertIn("gh is not signed in", self.voice.hear("start the loop")["say"])
+        for line in ("- ERROR gh is not signed in", "ERROR - gh is not signed in"):  # before log levels, and since
+            self.ready("2026-12-24T09:00:00 " + line)
+            self.assertIn("work: gh is not signed in.", self.voice.hear("start the loop")["say"])
+
+    def test_it_reads_a_dry_run_with_a_log_level_in_it(self):
+        self.ready('2026-12-24T09:00:00 INFO #12 DISCOVER would pick "Add a retry"')
+        self.assertIn("issue 12, Add a retry", self.voice.hear("start the loop")["say"])
 
     def test_a_loop_that_fails_at_once_is_not_called_started(self):
         (self.root / "exit.txt").write_text("1")
