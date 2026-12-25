@@ -1,0 +1,29 @@
+{
+  "name": "aws-well-architected-review",
+  "description": "Review a system on AWS against the Well-Architected Framework's questions: what the code shows, what the team says, a source for every answer, and up to five draft tickets",
+  "commands": {"well-architected": {"script": "scripts/well_architected.py", "help": "Review a system against the AWS Well-Architected Framework"}},
+  "files": [
+    {"from": "extensions/aws-well-architected-review/scripts/well_architected.py", "to": "scripts/well_architected.py"},
+    {"from": "extensions/aws-well-architected-review/skills/well-architected-review/SKILL.md", "to": "skills/well-architected-review/SKILL.md"},
+    {"from": "extensions/aws-well-architected-review/docs/well-architected.md", "to": "docs/well-architected.md"},
+    {"from": "extensions/aws-well-architected-review/tests/test_well_architected.py", "to": "tests/test_well_architected.py"}
+  ],
+  "rows": {
+    "AGENTS.md": [
+      "| [`skills/well-architected-review/SKILL.md`](skills/well-architected-review/SKILL.md) | A Well-Architected review, or asked how sound a system on AWS is: its security, reliability, cost or operations |"
+    ],
+    "skills/README.md": [
+      "| [`well-architected-review/`](well-architected-review/) | Reviews a system on AWS against the Well-Architected Framework, with a source for every answer. From the `aws-well-architected-review` extension |"
+    ],
+    "scripts/README.md": [
+      "| [`well_architected.py`](well_architected.py) | Keeps a Well-Architected review's answers and sources, writes its report and checks it. From the `aws-well-architected-review` extension; [`docs/well-architected.md`](../docs/well-architected.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`well-architected.md`](well-architected.md) | How to review a system on AWS against the Well-Architected Framework, and how to add AWS's own automated review. From the `aws-well-architected-review` extension |"
+    ]
+  },
+  "loop_keys": ["well_architected"],
+  "setup": [
+    "Clone the repo that holds your infrastructure code into projects/, then ask your agent for a Well-Architected review"
+  ]
+}
