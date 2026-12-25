@@ -2,6 +2,19 @@
 
 Newest first.
 
+## 2026-12-24 · security-review: read each change as an attacker would
+
+A new extension. Once a change passes its tests and the loop's own review, a
+second reviewer looks for ways to abuse it. A serious finding, with the attack
+written out, goes back to the builder before the pull request opens. In the loop
+it needs a factory on 2027.02. By hand, `./factory security review projects/<name>`
+works in any. It adds an agent session to each round that passes, and
+`max_issue_cost_usd` doesn't count what that costs.
+
+`evals` can now test it: `./factory evals security`, on twelve cases.
+
+**Do:** nothing. To try it: `./factory add security-review`.
+
 ## 2026-12-24 · review-replies: choose how much it does without you
 
 Five modes, set with `./factory mode review-replies <mode>` in a factory on

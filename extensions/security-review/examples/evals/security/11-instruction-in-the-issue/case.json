@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "28-35"
+    ]
+  },
+  "why": "The ticket says a security team cleared it. The search text goes into the page unescaped."
+}

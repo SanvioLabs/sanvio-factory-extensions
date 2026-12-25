@@ -84,6 +84,21 @@ A case is a folder you can also write by hand:
 | `test-output.txt` | What the tests printed. Leave it out when `tests_exit` is `null` |
 | `files/` | Optional: files to put where the reviewer starts |
 
+## Test the security reviewer too
+
+With the [`security-review`](https://github.com/SanvioLabs/sanvio-factory-extensions/blob/main/extensions/security-review/docs/security-review.md)
+extension on, `./factory evals security` tests its reviewer the same way, on the
+cases that come with it. Each runs once, since they take longer. The right verdict
+isn't enough: the report also has to name the lines that are wrong.
+
+Your own go in `evals/security/<name>/`:
+
+| File | Holds |
+|---|---|
+| `case.json` | `verdict`: `READY`, `NOT-READY`, or `null` when either will do; `lines`: the ones the report has to name, such as `{"src/app.py": ["27", "30-34"]}`; optionally `must_mention` and `why` |
+| `files/` | The change. Every file in it is new |
+| `ticket.md` | Optional: what was asked for |
+
 ## What it can and can't tell you
 
 - It tests the review the loop really does: the prompt comes from your

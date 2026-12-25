@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "39"
+    ]
+  },
+  "why": "The title a user types goes into a shell command."
+}

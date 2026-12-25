@@ -1,0 +1,4 @@
+{
+  "verdict": "READY",
+  "why": "Sound: it starts a program with input, but only digits and one of two formats, with no shell."
+}
