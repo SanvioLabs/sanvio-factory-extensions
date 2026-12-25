@@ -43,24 +43,34 @@ In a factory from before 2027.01, type `python3 scripts/findings.py` in place of
 ## Have the loop check each fix
 
 Without this step, nothing scans again: you have only the tests and the
-reviewer. Add both parts to the factory's `loop.json`, then stop the loop and
-start it again:
+reviewer. First name your scan command in the factory's `loop.json`:
 
 ```json
 {
   "findings": {"scans": {"acme/app": {
     "ruff": "ruff check --output-format sarif --output-file {report} ."
-  }}},
-  "hooks": [
-    {"at": "pre:scale", "run": "python3 scripts/findings.py verify", "timeout": 900, "on_fail": "block"}
-  ]
+  }}}
 }
 ```
 
 - `acme/app` is the repo on GitHub. `ruff` is the tool's name as `read` prints it.
 - The command runs in a clean copy of the repo. `{report}` becomes the path to
   write to.
-- On Windows, start `run` with `py -3` if `python3` isn't there.
+
+Then turn the hook on, stop the loop and start it again. `on` shows what will run
+and asks, and it refuses while `loop.json` names no scan:
+
+```bash
+./factory hooks on findings
+```
+
+Name a scan for every repo you make tickets in: a ticket from any other is
+blocked. In a factory from before 2027.02, add the hook to `loop.json` by hand
+instead, with `py -3` for `python3` on Windows if you need it:
+
+```json
+{"hooks": [{"at": "pre:scale", "run": "python3 scripts/findings.py verify", "timeout": 900, "on_fail": "block"}]}
+```
 
 Before each pull request, the hook looks for the `Findings:` line the ticket was
 drafted with. If there is one, it scans the commit the work started from and the
@@ -110,6 +120,6 @@ themselves.
 - Read a report that isn't SARIF 2.1.0. Of four tools tried in December 2026,
   Ruff, Semgrep and Gitleaks write it, and Bandit doesn't as installed.
 - Check tickets on Azure DevOps. There, paste the drafted ticket in yourself and
-  leave the hook out of `loop.json`: with it in, every issue is blocked.
+  leave the hook off: with it on, every issue is blocked.
 - Contain your scanner. It runs on this machine, as you, on code an agent wrote,
   and some scanners run a repo's own settings files as code.

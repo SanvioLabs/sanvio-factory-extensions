@@ -2,6 +2,10 @@
   "name": "review-replies",
   "description": "Answer review comments on the loop's pull requests: an agent makes the change and drafts each reply, your tests and a second agent check them, and you send",
   "commands": {"replies": {"script": "scripts/replies.py", "help": "Answer review comments on the loop's pull requests"}},
+  "hooks": {
+    "answer": {"at": "pre:discover", "script": "scripts/replies.py", "args": ["run", "--send"], "timeout": 3600,
+               "help": "Answer new review comments with no person reading first. Pushes, and posts from your GitHub account"}
+  },
   "files": [
     {"from": "extensions/review-replies/scripts/replies.py", "to": "scripts/replies.py"},
     {"from": "extensions/review-replies/skills/review-replies/SKILL.md", "to": "skills/review-replies/SKILL.md"},

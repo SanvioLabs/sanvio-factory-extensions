@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · Two hooks you can turn on with one command
+
+`review-replies` and `findings` each offer their hook, so you no longer copy it
+into `loop.json`: `./factory hooks on findings` shows what will run and asks
+first. It needs a factory on 2027.02. An older one works as before, and each
+guide still has the entry to add by hand.
+
+**Do:** nothing, if you added the hook by hand. To let the command look after it,
+take yours out of `loop.json` first.
+
 ## 2026-12-24 · review-replies stops paying twice for the same comments
 
 With its hook on, `review-replies` started over each time the loop looked for

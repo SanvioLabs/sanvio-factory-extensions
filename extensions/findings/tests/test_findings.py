@@ -468,7 +468,9 @@ class Verifying(Case):
 
     def test_the_hook_in_the_guide_is_one_the_loop_takes(self):
         guide = (ROOT / "docs" / "findings.md").read_text(encoding="utf-8")
-        block = json.loads(guide.split("```json\n")[1].split("```")[0])
+        block = {}
+        for part in guide.split("```json\n")[1:]:  # the scan, then the hook for a factory from before 2027.02
+            block.update(json.loads(part.split("```")[0]))
         points = ["pre:scale"]
         self.assertIsNone(hooks.problem(block["hooks"], points, points))
         self.assertIn("{report}", next(iter(block["findings"]["scans"]["acme/app"].values())))
