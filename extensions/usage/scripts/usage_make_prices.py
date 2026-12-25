@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Write scripts/usage_prices.json from two published price lists. For whoever maintains this extension: a factory
-never gets this file, and nothing here opens a connection.
+"""Write usage_prices.json, beside this file, from two published price lists you've downloaded. Nothing here opens a
+connection, and the change is a diff to read like any other.
 
-    python3 extensions/usage/make_prices.py LITELLM.json MODELSDEV.json --commit SHA --checked 2026-12-25
+    python3 scripts/usage_make_prices.py LITELLM.json MODELSDEV.json --commit SHA --checked 2026-12-25
 
 LITELLM.json is model_prices_and_context_window.json from github.com/BerriAI/litellm at SHA. MODELSDEV.json is
 https://models.dev/api.json. A model is kept only when both give the same rates; the rest are named, to look up at
@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent / "scripts" / "usage_prices.json"
+OUT = Path(__file__).resolve().parent / "usage_prices.json"
 PROVIDERS = {"anthropic": "anthropic", "openai": "openai", "gemini": "google"}  # LiteLLM's name: models.dev's
 MODELS = re.compile(r"claude-[a-z0-9.-]+|gpt-[56][a-z0-9.-]*|gemini-[23][a-z0-9.-]*")
 OTHER = re.compile(r"healthcare|law|cyber|rosalind|search|chat|audio|image|live|tts|embedding|computer|robotics|preview")
