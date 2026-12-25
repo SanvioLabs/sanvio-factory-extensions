@@ -33,10 +33,12 @@ That opens a pull request in your factory that copies the extension's files in.
 Merge it, then do the setup lines it lists. `./factory remove projects` takes it
 out the same way, and `./factory` lists the commands your extensions bring.
 
-A factory from before 2027.01 has no `./factory`. Name the source there:
+A factory from before 2027.01 has no `./factory`, and knows only `projects` and
+`azure-devops` by name. For any other, name the source too:
 
 ```bash
-python3 scripts/extensions.py add projects --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/projects
+python3 scripts/extensions.py add projects
+python3 scripts/extensions.py add voice --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/voice
 ```
 
 Your factory's `scripts/loop.py` needs to be from the
@@ -46,7 +48,9 @@ skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 
 An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
-`examples/` and `tests/`. Nothing about an extension lives outside its folder. Its `commands`
+`examples/` and `tests/`. Nothing about an extension lives outside its folder.
+The `azure-devops/` and `projects/` folders at the root each hold only a copy of
+that extension's `extension.json`: a 2026.12 factory looks for it there. Its `commands`
 name what a person types after `./factory`, such as `./factory voice`.
 
 ## Tests

@@ -60,6 +60,15 @@ def problems(folder, found, check_to, skeleton):
     return wrong
 
 
+def old_folders(root=ROOT):
+    """A factory from 2026.12 looks for these two at the root, by name, and always will: it's in the version it has.
+    What's there is a copy of the real extension.json, whose paths start at the root, so it brings the same files."""
+    return ["{0}/extension.json isn't the same as extensions/{0}/extension.json: copy it over".format(name)
+            for name in ("azure-devops", "projects")
+            if not (root / name / "extension.json").is_file()
+            or (root / name / "extension.json").read_bytes() != (root / "extensions" / name / "extension.json").read_bytes()]
+
+
 def main(argv):
     if not argv or argv[0].startswith("-"):
         sys.exit(__doc__)
@@ -70,7 +79,7 @@ def main(argv):
     unknown = set(argv[1:]) - {folder.name for folder in folders}
     if unknown or not folders:
         sys.exit("no such extension: {}".format(", ".join(sorted(unknown)) or "extensions/ holds none"))
-    failed = []
+    failed = old_folders()
     for folder in folders:
         if argv[1:] and folder.name not in argv[1:]:
             continue

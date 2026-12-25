@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-24 · A 2026.12 factory still finds projects and azure-devops
+
+Both moved into `extensions/`, and a factory on 2026.12 looks for them where they
+were. A copy of each one's `extension.json` stays there, so `add` and `update`
+work from that version too, and bring the same files.
+
+**Do:** nothing.
+
 ## 2026-12-24 · review-replies stops paying twice for the same comments
 
 With its hook on, `review-replies` started over each time the loop looked for
