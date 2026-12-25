@@ -5,7 +5,7 @@ Newest first.
 ## 2026-12-24 · aws-code-review: AWS's review agents on your rules
 
 A new extension, for teams that use the AWS Security Agent or the AWS DevOps Agent.
-It writes the files those agents read from one set of rules, checks in CI that they
+It writes the files those agents read from one set of rules, can check in CI that they
 still match, and keeps the findings your team has accepted, each with a reason and a
 date to look again. None of that calls AWS.
 

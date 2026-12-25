@@ -33,6 +33,7 @@ SETTINGS = {"profile": r"[\w.@+][\w.@+-]*", "region": r"[a-z]{2}(-[a-z]+)+-\d", 
             "code_review": r"\w[\w-]*", "bucket": r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]"}
 SOURCE = re.compile(r"s3://([^/]+)/(.+\.zip)")
 OURS = ".awssecurityagent/"  # what tells AWS's agent to drop a finding, so a change can't bring its own
+MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|ico|bmp|pdf|woff2?|ttf|otf|eot|mp[34]|mov|webm|wav|ogg)$", re.I)
 # Files never uploaded: by name, or by what's in them. The first two in each are what the pre-commit hook refuses.
 SECRET_NAME = re.compile(r"(^|/)(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_rsa.*|.*\.tfstate(\..*)?|.*\.tfvars(\.json)?|credentials)$", re.I)
 SECRET_TEXT = re.compile(rb"\bA(KIA|SIA)[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
@@ -157,11 +158,23 @@ class Blobs:
         return data
 
 
+def ignored(checkout, paths):
+    """Those of paths a .gitignore names, whether git tracks them or not."""
+    if not paths:
+        return set()
+    done = subprocess.run(["git", "-C", str(checkout), "check-ignore", "--no-index", "--stdin", "-z"], capture_output=True,
+                          input=b"\0".join(name.encode("utf-8", "replace") for name in sorted(paths)))
+    if done.returncode not in (0, 1):  # 1 is none of them
+        raise Refused("git check-ignore failed in {}".format(checkout))
+    return set(names(done.stdout))
+
+
 def gather(checkout, start, head, files, where):
-    """Write source.zip and change.diff in where. (how many files went in, those left out)."""
+    """Write source.zip and change.diff in where. (how many files went in, those left out). A file the change touches and
+    this may not send means no scan at all: with a file missing, a clean result would say nothing about it."""
     now, was = tree(checkout, head), tree(checkout, start)
-    left = {name for name in set(now) | set(files) if SECRET_NAME.search(name)}
-    left |= set(names(raw(checkout, "ls-files", "-c", "-i", "--exclude-standard", "-z")))
+    left = {name for name in set(now) | set(files) if SECRET_NAME.search(name) or "\ufffd" in name}
+    left |= ignored(checkout, set(now) | set(files))
     put = {name: blob for name, blob in now.items() if not name.startswith(OURS)}
     put.update({name: blob for name, blob in was.items() if name.startswith(OURS)})
     count = 0
@@ -169,20 +182,27 @@ def gather(checkout, start, head, files, where):
         for name in sorted(set(put) - left):
             data = blobs.read(put[name])
             if SECRET_TEXT.search(data):
-                if name in files:
-                    raise Refused("nothing was uploaded: {} looks like it holds a secret, and the change touches it. Take the "
-                                  "secret out, and replace it where it's used".format(name))
                 left.add(name)
                 continue
             archive.writestr(zipfile.ZipInfo(name), data, zipfile.ZIP_DEFLATED)
             count += 1
-        for name in files:  # a secret a change takes out is still in its diff
-            if name in was and name not in left and SECRET_TEXT.search(blobs.read(was[name])):
-                left.add(name)
-    diff = raw(checkout, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", start, head,
-               "--", ".", *[":(exclude,literal)" + name for name in sorted(left & set(files))])
+        # A secret the change takes out is still in its diff. The whole of a file that's gone can stay out of it.
+        left |= {name for name in files if name in was and name not in left and SECRET_TEXT.search(blobs.read(was[name]))}
+    kept_back = sorted(name for name in left & set(files) if name in now or "\ufffd" in name)
+    if kept_back:
+        raise Refused("nothing was uploaded: the change touches {}, which holds or held a secret, is a kind of file that often "
+                      "does, or is one git ignores. Take it out of the change, or have a person look at it".format(
+                          ", ".join(kept_back[:5])))
+    # As text whatever .gitattributes says, or one line there would hide code. Pictures and the like stay a line each.
+    diff, sent = b"", [name for name in files if name not in left]
+    for as_text, some in ((["--text"], [n for n in sent if not MEDIA.search(n)]), ([], [n for n in sent if MEDIA.search(n)])):
+        for at in range(0, len(some), 200):  # a command line has a limit
+            diff += raw(checkout, "--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", *as_text,
+                        "--src-prefix=a/", "--dst-prefix=b/", start, head, "--", *some[at:at + 200])
     if not diff.strip():
-        raise Refused("nothing was uploaded: every file it changes is one that's never sent ({})".format(", ".join(files[:5])))
+        raise Refused("nothing was uploaded: all it does is remove files that are never sent")
+    if SECRET_TEXT.search(diff):
+        raise Refused("nothing was uploaded: something in the change looks like a secret")
     if len(files) > MOST_FILES or len(diff) > MOST_DIFF:
         raise Refused("the change is over AWS's limit of 3,000 files or 5 MB")
     (where / "change.diff").write_bytes(diff)
@@ -199,7 +219,7 @@ class Scan:
     def __init__(self, root, cfg):
         self.cfg, self.began = cfg, time.monotonic()
         self.note = Path(root) / ".sanvio" / "aws-code-review" / "{agent_space}-{code_review}.json".format(**cfg)
-        self.state = {}
+        self.state, self.where = {}, cfg  # where is the settings a scan was started with, for cleaning up after it
 
     def left(self):
         return LIMIT - (time.monotonic() - self.began)
@@ -210,30 +230,46 @@ class Scan:
         self.note.write_text(json.dumps(self.state) + "\n", encoding="utf-8")
 
     def agent(self, what, *args, **kw):
-        return aws(self.cfg, "securityagent", what, "--agent-space-id", self.cfg["agent_space"], *args, **kw)
+        return aws(self.where, "securityagent", what, "--agent-space-id", self.where["agent_space"], *args, **kw)
+
+    def ours(self, one):
+        """Whether what's at an upload's key is this scan's own. AWS keeps the mark each upload is given. None when it
+        can't be told."""
+        try:
+            there = aws(self.where, "s3api", "head-object", "--bucket", self.where["bucket"], "--key", one["key"],
+                        "--expected-bucket-owner", self.state["account"], timeout=30)
+        except Refused as why:
+            return False if "(404)" in str(why) else None
+        return (there.get("Metadata") or {}).get("scan") == one["mark"]
 
     def clean(self):
         """Stop the job if it's still going, and delete the uploads. What couldn't be done, as sentences."""
         wrong = []
-        if self.state.get("job"):
-            try:
-                if self.status(self.state["job"])[0] == "IN_PROGRESS":
-                    self.agent("stop-code-review-job", "--code-review-job-id", self.state["job"], timeout=30)
-                self.keep(job=None)
-            except Refused as why:
-                wrong.append("The scan may still be running in AWS, and couldn't be stopped: {}".format(why))
+        try:
+            jobs = [self.state["job"]] if self.state.get("job") else []
+            if self.state.get("starting") and not jobs:  # cut off before AWS's answer came. The code review is only ours
+                jobs = [one["codeReviewJobId"] for one in self.agent(
+                    "list-code-review-jobs-for-code-review", "--code-review-id", self.where["code_review"], timeout=30).get(
+                        "codeReviewJobSummaries") or [] if one.get("status") == "IN_PROGRESS"]
+            for job in jobs:
+                if self.status(job)[0] == "IN_PROGRESS":
+                    self.agent("stop-code-review-job", "--code-review-job-id", job, timeout=30)
+            self.keep(job=None, starting=False)
+        except Refused as why:
+            wrong.append("A scan may still be running in AWS, and couldn't be stopped: {}".format(why))
         for one in list(self.state.get("uploads", [])):
-            if not one["ours"]:
-                self.keep(uploads=[other for other in self.state["uploads"] if other != one])
-                wrong.append("An upload was cut off. If there's a file at s3://{}/{}, delete it".format(self.cfg["bucket"], one["key"]))
-                continue
             try:
-                aws(self.cfg, "s3api", "delete-object", "--bucket", self.cfg["bucket"], "--key", one["key"], "--expected-bucket-owner",
-                    self.state["account"], *(["--version-id", one["version"]] if one.get("version") else []), timeout=30)
+                mine = True if one["sure"] else self.ours(one)
+                if mine is None:
+                    raise Refused("AWS didn't say whether it's there")
+                if mine:
+                    aws(self.where, "s3api", "delete-object", "--bucket", self.where["bucket"], "--key", one["key"],
+                        "--expected-bucket-owner", self.state["account"],
+                        *(["--version-id", one["version"]] if one.get("version") else []), timeout=30)
                 self.keep(uploads=[other for other in self.state["uploads"] if other != one])
             except Refused as why:
-                wrong.append("An upload couldn't be deleted. Delete it yourself: s3://{}/{} ({})".format(self.cfg["bucket"], one["key"], why))
-        if not self.state.get("job") and not self.state.get("uploads"):
+                wrong.append("An upload couldn't be deleted: s3://{}/{} ({})".format(self.where["bucket"], one["key"], why))
+        if not wrong:
             self.note.unlink(missing_ok=True)
         return wrong
 
@@ -245,51 +281,56 @@ class Scan:
             return
         except ValueError:
             raise Refused("{} can't be read. Look for uploads left in s3://{}, then delete it".format(self.note, self.cfg["bucket"]))
+        self.where = dict(self.cfg, bucket=self.state.get("bucket", self.cfg["bucket"]))
         pid = self.state.get("pid")
         if pid != os.getpid() and loop.pid_alive(pid) and loop.started_at(pid) == self.state.get("started"):
             self.state = {}
             raise Refused("another scan is using this code review. One at a time: they'd overwrite each other's upload")
         wrong = self.clean()
         if wrong:
-            raise Refused("a scan before this one left something behind. " + " ".join(wrong))
-        self.state = {}
+            raise Refused("a scan before this one left something behind. {} Put that right in AWS, then delete {}".format(
+                " ".join(wrong), self.note))
+        self.state, self.where = {}, self.cfg
 
     def upload(self, path, key, account):
-        """Put one file, only where there's none. It's ours to delete once AWS says it took it, or when nobody else could
-        have guessed its name."""
-        one = {"key": key, "ours": path.name == "change.diff"}
+        """Put one file, only where there's none, marked as this scan's. Until AWS says it took it, it isn't sure."""
+        one = {"key": key, "sure": False, "mark": secrets.token_hex(16)}
         self.keep(uploads=self.state["uploads"] + [one])
         try:
             put = aws(self.cfg, "s3api", "put-object", "--bucket", self.cfg["bucket"], "--key", key, "--body", str(path),
-                      "--if-none-match", "*", "--expected-bucket-owner", account, timeout=min(900, self.left()))
+                      "--if-none-match", "*", "--metadata", "scan=" + one["mark"], "--expected-bucket-owner", account, timeout=min(900, self.left()))
         except Refused as why:
-            if "PreconditionFailed" in str(why):
+            if "PreconditionFailed" in str(why) and self.ours(one) is False:
                 self.keep(uploads=[other for other in self.state["uploads"] if other != one])  # it isn't ours to delete
                 raise Refused("there's already a file at s3://{}/{}. Another machine is scanning, or left it behind. If "
                               "neither, delete it".format(self.cfg["bucket"], key))
             raise
-        one.update(ours=True, version=put.get("VersionId"))
+        one.update(sure=True, version=put.get("VersionId"))
         self.keep()
 
     def run(self, folder, account, key):
         """Upload, start, wait and read. The findings, as AWS gives them."""
-        self.keep(pid=os.getpid(), started=loop.started_at(os.getpid()), account=account, uploads=[], job=None)
+        self.keep(pid=os.getpid(), started=loop.started_at(os.getpid()), bucket=self.cfg["bucket"], account=account,
+                  uploads=[], job=None, starting=False)
         change = "{}change-{}.diff".format(key[:key.rfind("/") + 1], secrets.token_hex(8))
         self.upload(folder / "source.zip", key, account)
         self.upload(folder / "change.diff", change, account)
+        self.keep(starting=True)
         begun = self.agent("start-code-review-job", "--code-review-id", self.cfg["code_review"],
                            "--diff-source", json.dumps({"s3Uri": "s3://{}/{}".format(self.cfg["bucket"], change)}))
         job = begun.get("codeReviewJobId")
         if not job:
             raise Refused("AWS started a scan and gave no ID for it. Look in the Security Agent's console")
-        self.keep(job=job)
+        self.keep(job=job, starting=False)
         self.wait(job)
         return self.findings(job)
 
     def status(self, job):
-        """(a job's status, what went wrong with it)."""
-        found = self.agent("batch-get-code-review-jobs", "--code-review-job-ids", job, timeout=30).get("codeReviewJobs") or [{}]
-        return found[0].get("status"), found[0].get("errorInformation") or {}
+        """(a job's status, what went wrong with it). A step that failed is wrong even in a job that's done."""
+        found = (self.agent("batch-get-code-review-jobs", "--code-review-job-ids", job, timeout=30).get("codeReviewJobs") or [{}])[0]
+        failed = [str(step.get("name")) for step in found.get("steps") or [] if step.get("status") in ("FAILED", "STOPPED")]
+        return found.get("status"), found.get("errorInformation") or (
+            {"message": "its step {} failed".format(failed[0])} if failed else {})
 
     def wait(self, job):
         missed = 0
@@ -328,8 +369,9 @@ def written(found, tracked):
     for one in found:
         if one.get("status", "ACTIVE") != "ACTIVE" or one.get("confidence") == "FALSE_POSITIVE":
             continue
-        level = str(one.get("riskLevel", "")).lower()
-        lines = ["### {}: {}".format(level.capitalize() or "Unknown", " ".join(str(one.get("name", "No name")).split())[:200])]
+        given = str(one.get("riskLevel", "")).lower()
+        level = given if given in ("critical", "medium", "low", "informational") else "high"  # not graded is treated as High
+        lines = ["### {}: {}".format(level.capitalize(), " ".join(str(one.get("name", "No name")).split())[:200])]
         for place in (one.get("codeLocations") or [])[:10]:
             path = str(place.get("filePath", "")).replace("\\", "/")
             parts = path.strip("/").split("/")  # AWS gives where the file was on its own machine
@@ -338,7 +380,8 @@ def written(found, tracked):
         for title, key in (("What", "description"), ("Why", "reasoning")):
             if one.get(key):
                 lines.append("**{}:** {}".format(title, re.sub(r"(?m)^#+ ", "", str(one[key]).strip())[:3000]))
-        lines.append("**AWS's confidence:** {}".format(str(one.get("confidence", "not given")).lower()))
+        lines.append("**AWS's level:** {}. **Its confidence:** {}".format(
+            given or "not given", str(one.get("confidence", "not given")).lower()))
         out.append((level, "\n".join(lines)))
     return sorted(out, key=lambda pair: security.SEVERITIES.index(pair[0]) if pair[0] in security.SEVERITIES else 9)
 
@@ -360,6 +403,7 @@ def scan(root, cfg, checkout, start, head, files, agree=None):
             wrong = one.clean() if one.state else []
             if isinstance(why, Refused) and wrong:
                 raise Refused("{}. {}".format(str(why).rstrip("."), " ".join(wrong)))
+            print("\n".join(wrong), file=sys.stderr, end="\n" if wrong else "")
             raise
         wrong = one.clean()
     serious = len(security.serious(found))
@@ -374,12 +418,17 @@ def scan(root, cfg, checkout, start, head, files, agree=None):
 # -- in the loop, and by hand ----------------------------------------------
 
 def failed_already(folder, head):
-    """Whether security-review has just sent this commit back, so a scan of it would be paid for twice."""
+    """Whether security-review sent this commit back, so a scan of it would be paid for and thrown away."""
     try:
         last = json.loads((folder / "security.jsonl").read_text(encoding="utf-8").strip().splitlines()[-1])
     except (OSError, ValueError, IndexError):
         return False
     return isinstance(last, dict) and last.get("commit") == head and last.get("verdict") == "NOT-READY"
+
+
+def without_ours(files):
+    """A change to what AWS's agent leaves out is never sent, so it can't loosen its own scan. A person reads it."""
+    return [name for name in files if not name.startswith(OURS)]
 
 
 def check(event, repo, root, out=print):
@@ -392,12 +441,13 @@ def check(event, repo, root, out=print):
         return 0
     checkout, folder = Path(event["checkout"]), Path(event["folder"])
     start, head, files, _ = security.change_in(checkout, security.base_of(checkout, root))
+    files = without_ours(files)
     if not files or security.only_prose(files):
-        out("Not scanned: {}.".format("only .md files changed" if files else "nothing changed"))
+        out("Not scanned: {}.".format("only .md files changed" if files else "nothing changed but what AWS's agent is told"))
         return 0
-    if failed_already(folder, head):
-        out("Not scanned: the security review found something in it, so it goes round again anyway.")
-        return 0
+    if failed_already(folder, head):  # not a pass: that review's word may be from an earlier round
+        out("AWS hasn't scanned this yet, since the security review found something in it. Fix that first.")
+        return FOUND
     began, row = time.monotonic(), {"round": event["round"], "commit": head, "result": "didn't run"}
     try:
         found, report, wrong = scan(root, cfg, checkout, start, head, files)
@@ -429,8 +479,9 @@ def by_hand(folder, base, dry_run, yes, root, out=print):
         raise Refused("loop.json leaves {} out".format(origin.group(1)))
     base = base or security.base_of(checkout, root)
     start, head, files, _ = security.change_in(checkout, base)
+    files = without_ours(files)
     if not files:
-        raise Refused("nothing committed differs from origin/{}".format(base))
+        raise Refused("nothing AWS would scan differs from origin/{}".format(base))
 
     def agree(account, key, count, left, size):
         out("{} committed files of {} ({:,.1f} MB zipped) and what changed in {} would go to s3://{} in AWS account {}.".format(

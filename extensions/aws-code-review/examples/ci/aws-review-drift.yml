@@ -1,13 +1,22 @@
-# Fails a pull request in a product repo when the files AWS's code review agents read aren't what your factory's rules would
+# Goes red in a product repo when the files AWS's code review agents read on main aren't what your factory's rules would
 # write. Copy it into that repo as .github/workflows/aws-review-drift.yml.
 #
-# Set two things there: the variable FACTORY_REPO, your factory as your-org/factory, and the secret FACTORY_DEPLOY_KEY, a
-# read-only deploy key for it. When it fails, run the two commands in docs/aws-code-review.md from the factory, and commit
-# what they write. It never calls AWS.
+# It needs a key that reads your factory, so set it up like this, in the repo's settings:
+#   - An environment named factory-rules whose only deployment branch is main. A branch could change this file to print the
+#     key: that rule is what keeps the key from it.
+#   - In that environment, the secret FACTORY_DEPLOY_KEY, a read-only deploy key for your factory.
+#   - The variable FACTORY_REPO, your factory as your-org/factory.
+#
+# When it goes red, run the two commands in docs/aws-code-review.md from the factory, and open a pull request with what they
+# write. It never calls AWS.
 name: AWS review files
 
 on:
-  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"   # the rules can change in the factory while this repo doesn't
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,8 +25,7 @@ jobs:
   check:
     name: aws review files match the rules
     runs-on: ubuntu-24.04
-    # A pull request from a fork gets no secrets, so it can't read the factory.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    environment: factory-rules
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

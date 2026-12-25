@@ -11,7 +11,7 @@
 
 The rules are steering/review-rules.json, which comes with the extension, and steering/review-exceptions.json, which is
 the team's own: except adds to it, and an update never touches it. Everything but scan and check writes files, never calls
-AWS, and works without the rest of the factory, so a product repo's CI can run it. scripts/aws_scan.py has the scan.
+AWS, and works without the rest of the factory, so a product repo's CI can run it on its main. scripts/aws_scan.py has the scan.
 
 Exits 0 when done, and 1 when it wasn't, a copy differs, or an exception is due. Standard library only, Python 3.9+.
 docs/aws-code-review.md has more.

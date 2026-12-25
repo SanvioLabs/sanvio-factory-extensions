@@ -33,7 +33,9 @@ of `./factory aws-code-review`.
 
 `--check` on the first two writes nothing, and exits 1 with the difference when a copy
 isn't what the rules would write.
-[`aws-review-drift.yml`](../examples/ci/aws-review-drift.yml) does that on each pull request.
+[`aws-review-drift.yml`](../examples/ci/aws-review-drift.yml) does that on the repo's `main`,
+after each merge and once a week. It doesn't run on pull requests: it needs a key that
+reads your factory, and a branch could change the workflow to take the key.
 Keep each clone's folder named as its repo is, or CI and your machine disagree.
 
 AWS has limits: 20 accepted findings of 500 characters and 1,000 paths in
@@ -70,8 +72,11 @@ bucket in your own account. When the scan is over both are deleted.
 These are left out: links, submodules, files git ignores, and files whose name or
 content says they hold a secret (`.env`, keys, Terraform state and variables, and the
 usual AWS, GitHub, Slack, Stripe and Google keys). That catches the common ones, not
-every one. If the change itself touches a file with a key in it, nothing is uploaded and
-the issue blocks.
+every one. If the change itself touches one of those files, other than to delete it,
+nothing is uploaded and the issue blocks: a clean result would say nothing about that file.
+
+A change to `.awssecurityagent/` isn't sent either, so no change can loosen its own scan.
+Read those yourself.
 
 ### Set it up in AWS
 
@@ -99,8 +104,9 @@ A person does this once, with an administrator's sign-in.
 
    | Allow | On |
    |---|---|
-   | `s3:PutObject`, `s3:DeleteObject`, and `s3:DeleteObjectVersion` if the bucket keeps versions | `arn:aws:s3:::acme-code-review/app/*` |
-   | `securityagent:BatchGetCodeReviews`, `StartCodeReviewJob`, `StopCodeReviewJob`, `BatchGetCodeReviewJobs`, `ListFindings`, `BatchGetFindings` | The Agent Space's ARN |
+   | `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, and `s3:DeleteObjectVersion` if the bucket keeps versions | `arn:aws:s3:::acme-code-review/app/*` |
+   | `s3:ListBucket`, so AWS says "not there" and not "not allowed" | `arn:aws:s3:::acme-code-review` |
+   | `securityagent:BatchGetCodeReviews`, `ListCodeReviewJobsForCodeReview`, `StartCodeReviewJob`, `StopCodeReviewJob`, `BatchGetCodeReviewJobs`, `ListFindings`, `BatchGetFindings` | The Agent Space's ARN |
 
 ### Turn it on
 
@@ -122,10 +128,12 @@ already knows on this machine. No key goes in this file. To leave a repo out, gi
 `false`: one that isn't named blocks, so none is skipped by accident.
 
 ```bash
-./factory aws-code-review scan projects/app --dry-run   # checks it all with AWS and uploads nothing
+./factory aws-code-review scan projects/app --dry-run   # checks the sign-in and the code review
 ./factory hooks on security-review                      # if it isn't on: it's cheaper, so it goes first
 ./factory hooks on aws-code-review                      # needs a factory on 2027.02
 ```
+
+The dry run uploads nothing, so it can't tell whether the sign-in may upload and delete.
 
 Then stop the loop and start it again. From then on, once a round's tests and review
 pass and `security-review` has no serious finding:
@@ -139,6 +147,9 @@ pass and `security-review` has no serious finding:
 AWS says a scan of a change takes 5 to 15 minutes. The report is
 `aws-code-review.md` in `.loop/issue-<number>/`, and nothing it says is posted. A
 change that only touches `.md` files isn't scanned, unless an agent follows them.
+
+A finding AWS gave no level counts as High. If a run is killed half way, the next one
+stops its scan and deletes its uploads first. When it can't, it says what's left and where.
 
 To scan a branch yourself, run `scan` without `--dry-run`. It says what would go, and
 waits for a yes.
@@ -162,6 +173,8 @@ the first scan. The scan refuses to start unless the code review has a cap
   against a stand-in.
 - **AWS doesn't say** whether the upload should be the code before or after a change. It
   gets the code after, with the repo's `.awssecurityagent/` as it was before.
+- **AWS doesn't say** how long it keeps its own copy of what it scans. Another of its
+  tools, which makes its own bucket, says uploads there are deleted after 30 days.
 - **A scan returns at most 30 findings,** AWS says, the most serious first.
 - **It only starts the Security Agent.** AWS gives a script no documented way to start the
   DevOps Agent on a branch, so that one still reviews the open pull request.
