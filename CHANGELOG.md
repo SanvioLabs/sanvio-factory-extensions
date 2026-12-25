@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-25 · agents: build with OpenCode, Goose or Copilot CLI
+
+A new extension. One line in `loop.json` has the loop build with another coding
+agent, or with a model on your own machine, and plan and review with one too.
+`./factory agents check <tool> <model>` prints the line. Each tool is held to the
+issue's checkout, and nothing is said to work that hasn't built an issue here.
+
+**Do:** nothing. It needs a factory on 2027.02.
+
 ## 2026-12-24 · A 2026.12 factory still finds projects
 
 It moved into `extensions/`, and a factory on 2026.12 looks for it where it was. A

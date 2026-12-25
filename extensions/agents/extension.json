@@ -1,0 +1,25 @@
+{
+  "name": "agents",
+  "description": "Have the loop build with OpenCode, Goose or GitHub Copilot CLI, and plan and review with a model on your own machine, each held to its checkout",
+  "commands": {"agents": {"script": "scripts/agents.py", "help": "Say whether another coding agent is ready for the loop"}},
+  "files": [
+    {"from": "extensions/agents/scripts/agents.py", "to": "scripts/agents.py"},
+    {"from": "extensions/agents/scripts/agent_guard.py", "to": "scripts/agent_guard.py"},
+    {"from": "extensions/agents/scripts/opencode_guard/", "to": "scripts/opencode_guard/"},
+    {"from": "extensions/agents/docs/agents.md", "to": "docs/agents.md"},
+    {"from": "extensions/agents/tests/test_agents.py", "to": "tests/test_agents.py"},
+    {"from": "extensions/agents/tests/test_agents_live.py", "to": "tests/test_agents_live.py"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`agents.py`](agents.py) | Runs another coding agent, or a local model, for the loop, and `check` says whether one is ready. [`agent_guard.py`](agent_guard.py) decides each call it makes, and [`opencode_guard/`](opencode_guard/) asks it for OpenCode. From the `agents` extension; [`docs/agents.md`](../docs/agents.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`agents.md`](agents.md) | Building with OpenCode, Goose or Copilot CLI, and with models on your own machine: the line for `loop.json`, what each may do, where your code goes and what it costs. From the `agents` extension |"
+    ]
+  },
+  "setup": [
+    "Run ./factory agents check <tool> <model>. It prints the line to put in loop.json. This needs a factory on 2027.02",
+    "Read docs/agents.md for where each tool sends your code"
+  ]
+}
