@@ -34,6 +34,9 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import agent_guard  # noqa: E402 (beside this file, however this one was loaded)
+
 OLLAMA = "http://127.0.0.1:11434"  # this machine, whatever OLLAMA_HOST says
 PROVIDERS = ("anthropic", "openai", "amazon-bedrock", "ollama")  # never OpenCode's own, which can fall back to free hosted models
 # Each tool's program, and the version its limits were measured on.
@@ -131,6 +134,15 @@ def as_command(words):
     return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
 
 
+def rules(top):
+    """The checkout's AGENTS.md, as text. Left to load it themselves, Copilot and Goose also open every file it names with
+    an @, wherever that is, and never ask the guard. So those two are told not to, and each tool gets it this way."""
+    path = Path(top, "AGENTS.md")
+    if not path.is_file() or path.resolve() != Path(top).resolve() / "AGENTS.md":
+        return ""
+    return "The rules of this repo, from its AGENTS.md:\n\n{}\n\n---\n\n".format(path.read_text(encoding="utf-8", errors="replace"))
+
+
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(str(path), "x", encoding="utf-8") as out:  # never one something else put there first
@@ -148,8 +160,9 @@ def opencode(model, prompt, top, home):
         config["provider"] = {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
                                          "options": {"baseURL": OLLAMA + "/v1"},
                                          "models": {name: {"name": name, "tool_call": True}}}}
-    # Without the first of these the checkout's own opencode.json loosens the limits and loads its plugins.
-    env = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_FREE_MODELS": "1",
+    # Without the first of these the checkout's own opencode.json loosens the limits and loads its plugins. The second leaves
+    # out your own plugins and servers. Your sign-in is kept somewhere else.
+    env = {"OPENCODE_DISABLE_PROJECT_CONFIG": "1", "XDG_CONFIG_HOME": str(Path(home, "config")), "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_FREE_MODELS": "1",
            "OPENCODE_DISABLE_CLAUDE_CODE": "1", "OPENCODE_CONFIG_CONTENT": json.dumps(config)}
     return ["run", "--standalone", "-m", model, "--format", "json"], env, prompt
 
@@ -172,7 +185,7 @@ def copilot(model, prompt, top, home):
         env["COPILOT_GITHUB_TOKEN"] = os.environ["COPILOT_GITHUB_TOKEN"]
     # Never an --allow-all of any kind, and never --trust-folder, which loads the checkout's own hooks.
     return ["--model", model, "--output-format", "json", "--no-ask-user", "--no-auto-update", "--disable-builtin-mcps",
-            "--disallow-temp-dir", "--disable-client-telemetry", "--available-tools=view,create,edit,grep,glob,bash",
+            "--disallow-temp-dir", "--disable-client-telemetry", "--no-custom-instructions", "--available-tools=view,create,edit,grep,glob,bash",
             "--prompt=" + prompt], env, None
 
 
@@ -185,7 +198,8 @@ def goose(model, prompt, top, home):
     write(Path(home, ".agents", "plugins", "sanvio-agent-guard", "hooks", "hooks.json"), {"hooks": {"PreToolUse": [{"hooks": [
         {"type": "command", "command": as_command(guard("goose", top, home)), "timeout": 60, "on_failure": "block"}]}]}})
     env = {"GOOSE_PATH_ROOT": str(home), "GOOSE_MODE": "auto", "GOOSE_TELEMETRY_OFF": "1", "GOOSE_DISABLE_KEYRING": "1",
-           "GOOSE_PROVIDER": "ollama", "GOOSE_MODEL": model.partition("/")[2], "OLLAMA_HOST": OLLAMA}
+           "GOOSE_PROVIDER": "ollama", "GOOSE_MODEL": model.partition("/")[2], "OLLAMA_HOST": OLLAMA,
+           "CONTEXT_FILE_NAMES": json.dumps([secrets.token_hex(8)])}  # a file that isn't there, in place of .goosehints and AGENTS.md
     return ["run", "-i", "-", "--no-session", "--no-profile", "--with-builtin", "developer", "--output-format", "stream-json",
             "--provider", "ollama", "--model", model.partition("/")[2]], env, prompt
 
@@ -196,6 +210,15 @@ def kiro_agents():
 
 def kiro(model, prompt, top, home):
     """Its limits come from an agent in a file. The checkout's agent of the same name would win, so nobody can guess it."""
+    # It starts these servers whatever its agent says, as seen on 3.8.2, and starting one runs a command.
+    if os.path.lexists(str(Path(top, ".kiro", "settings", "mcp.json"))):
+        raise Refused("this repo has .kiro/settings/mcp.json, and Kiro runs what that names without asking the guard")
+    for path in sorted(Path(top, ".kiro", "steering").rglob("*.md")):
+        for named in re.findall(r"#\[\[file:([^\]]*)\]\]", path.read_text(encoding="utf-8", errors="replace")):
+            try:
+                agent_guard.held(named, str(top), str(top))
+            except agent_guard.No as why:
+                raise Refused("{} would have Kiro open a file it may not: {}".format(path.relative_to(top).as_posix(), why))
     name = KIRO + secrets.token_hex(8)
     # Milliseconds. Kiro runs the call when a hook fails, so anything but a clean yes must leave with a 2.
     run = as_command(guard("kiro", top, home)) + " || exit 2"
@@ -206,7 +229,7 @@ def kiro(model, prompt, top, home):
         "toolsSettings": {"shell": {"allowedCommands": ["git rm( .*)?", "mkdir( .*)?"], "autoAllowReadonly": False}},
         "hooks": {"preToolUse": [{"matcher": "*", "timeout_ms": 60000, "command": run}]}})
     Path(home, "kiro").write_text(name, encoding="utf-8")
-    return ["chat", "--no-interactive", "--agent", name, "--model", model], {}, prompt
+    return ["chat", "--no-interactive", "--agent-engine", "v2", "--agent", name, "--model", model], {}, prompt
 
 
 START = {"opencode": opencode, "copilot": copilot, "goose": goose, "kiro": kiro}
@@ -331,7 +354,7 @@ def build(tool, model, prompt, top):
         enough_room(local)
     home = Path(tempfile.mkdtemp(prefix="sanvio-agents-")).resolve()
     try:
-        prompt = NOTE.format(reads=READS if tool == "goose" else "") + prompt
+        prompt = NOTE.format(reads=READS if tool == "goose" else "") + rules(top) + prompt
         words, env, stdin = START[tool](model, prompt, top, home)
         with open(str(home / "stderr"), "wb") as err:
             done = subprocess.run([command] + words, cwd=str(top), env=surroundings(env), stdout=subprocess.PIPE, stderr=err,

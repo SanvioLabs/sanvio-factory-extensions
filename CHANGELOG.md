@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-25 · agents: build with OpenCode, Goose or Copilot CLI
+## 2026-12-25 · agents: build with OpenCode, Goose, Copilot CLI or Kiro
 
 A new extension. One line in `loop.json` has the loop build with another coding
 agent, or with a model on your own machine, and plan and review with one too.

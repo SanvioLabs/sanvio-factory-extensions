@@ -8,6 +8,7 @@ credentials by its name, or write where one of these tools finds its own setting
 nothing chained, each path in them held the same way. Whatever can't be read is refused, and so is a tool this doesn't know. Standard library only, Python 3.9+.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -38,7 +39,11 @@ def held(path, cwd, top):
     if not isinstance(path, str) or not path or "\0" in path:
         raise No("The call has no path that can be checked.")
     top = os.path.realpath(top)
-    full = os.path.realpath(os.path.join(cwd, os.path.expanduser(path)))
+    full = os.path.join(cwd, os.path.expanduser(path))
+    # One tool follows a link and then goes up, another goes up first. Where that gives two places, neither is safe to pick.
+    if os.path.realpath(full) != os.path.realpath(os.path.normpath(full)):
+        raise No("{} goes through a link and back out. Name the file directly.".format(path))
+    full = os.path.realpath(full)
     # The disk of a Mac or a Windows machine takes .GIT for .git, so case never decides.
     if full.casefold() != top.casefold() and not full.casefold().startswith(top.casefold().rstrip(os.sep) + os.sep):
         raise No("{} is outside this checkout. Work only inside it.".format(path))
@@ -61,10 +66,28 @@ def may_write(path, cwd, top):
         raise No("{} decides what an agent may do. A person changes that.".format(path))
 
 
+def matches(name, pattern):
+    """Whether a search for files like pattern could take in one by this name. Yes, when it isn't plain."""
+    braces = re.fullmatch(r"([^{}]*)\{([^{}]*)\}([^{}]*)", pattern)
+    each = [braces.group(1) + one + braces.group(3) for one in braces.group(2).split(",")] if braces else [pattern]
+    return any(re.search(r"[{}!,]", one) or fnmatch.fnmatch(name.casefold(), re.split(r"[/\\]", one)[-1].casefold()) for one in each)
+
+
+def may_grep(path, pattern, cwd, top):
+    """A search inside files gives back what they say, so it can't take in one that holds credentials."""
+    may_search(path, pattern, cwd, top)
+    for folder, folders, files in os.walk(os.path.join(cwd, path or ".")):
+        folders[:] = [name for name in folders if name != ".git"]
+        for name in files:
+            if SECRET.match(name) and (not pattern or matches(name, pattern)):
+                raise No("That search would open {}, a kind of file that holds credentials. Search a folder without it, or only "
+                         "files of one kind, such as *.py.".format(os.path.relpath(os.path.join(folder, name), top)))
+
+
 def may_search(path, pattern, cwd, top):
     held(path or cwd, cwd, top)
     if pattern:
-        if os.path.isabs(pattern) or pattern.startswith("~") or ".." in re.split(r"[/\\]", pattern):
+        if re.match(r"[/\\~]|[A-Za-z]:", pattern) or ".." in re.split(r"[/\\]", pattern):
             raise No("{} reaches outside this checkout. Work only inside it.".format(pattern))
         if SECRET.match(re.split(r"[/\\]", pattern)[-1]):
             raise No("{} is a kind of file that holds credentials.".format(pattern))
@@ -98,7 +121,7 @@ def may_run(command, cwd, top, allowed):
         elif text:
             text = False
         elif name in CHANGES:
-            if re.search(r"[*?\[:]", word):  # git has its own wildcards
+            if re.search(r"[*?\[:\\]", word):  # git has its own wildcards, and its own use for a backslash
                 raise No(can)
             may_write(word, cwd, top)
             under = Path(cwd, word)
@@ -132,7 +155,8 @@ def calls(tool, name, data):
         out = []
         for one in some:
             paths = ([one["path"]] if one.get("path") else []) + list(one.get("image_paths") or [])
-            out += [("read", (each,)) for each in paths or [None]]
+            # Its older search reads what's in the files too.
+            out += [("grep", (each, None)) if str(one.get("mode")).lower() == "search" else ("read", (each,)) for each in paths or [None]]
         return out
     if name in ("read", "write"):
         return [(name, (path,))]
@@ -143,7 +167,7 @@ def calls(tool, name, data):
     if name == "glob":
         return [("search", (path, string(data, "pattern") or "/"))]  # none is refused
     if name == "grep":
-        return [("search", (path, string(data, "include", "glob")))]
+        return [("grep", (path, string(data, "include", "glob")))]
     raise No("This isn't one of the tools you were given.")
 
 
@@ -159,8 +183,8 @@ def decide(tool, event, top):
             may_read(args[0], cwd, top)
         elif what == "write":
             may_write(args[0], cwd, top)
-        elif what == "search":
-            may_search(args[0], args[1], cwd, top)
+        elif what in ("search", "grep"):
+            (may_grep if what == "grep" else may_search)(args[0], args[1], cwd, top)
         else:
             where = args[1] or cwd
             held(where, cwd, top)

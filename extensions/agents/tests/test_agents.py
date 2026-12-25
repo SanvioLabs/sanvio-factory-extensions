@@ -184,6 +184,21 @@ class Starting(Base):
         self.assertTrue(hook["command"].endswith("|| exit 2"))
         self.assertNotIn("shell", json.loads(text)["allowedTools"])
 
+    def test_the_repos_rules_reach_it_as_text_and_only_that_way(self):
+        (self.top / "AGENTS.md").write_text("Be brief. See @.env", encoding="utf-8")
+        for tool in agents.START:
+            self.start(tool)
+            self.assertIn("Be brief. See @.env", self.seen["stdin"] or self.seen["args"][-1])
+        self.start("copilot")
+        self.assertIn("--no-custom-instructions", self.seen["args"])
+        self.start("goose")
+        self.assertNotIn("AGENTS", self.seen["env"]["CONTEXT_FILE_NAMES"])
+        (self.top / "AGENTS.md").unlink()
+        (self.tmp / "private").write_text("not yours", encoding="utf-8")
+        os.symlink(str(self.tmp / "private"), str(self.top / "AGENTS.md"))
+        self.start("opencode")
+        self.assertNotIn("not yours", self.seen["stdin"])
+
     def test_nothing_is_left_behind(self):
         for tool in agents.START:
             self.start(tool)
@@ -210,6 +225,20 @@ class Starting(Base):
                 self.assertIn("turn its guard off", err)
                 for part in (self.top / name, (self.top / name).parent):
                     part.rmdir()
+
+    def test_kiro_wont_start_where_the_repo_could_run_or_open_something(self):
+        for name, text, why in ((".kiro/settings/mcp.json", "{}", "without asking the guard"),
+                                (".kiro/steering/a/x.md", "See #[[file:src/a.py]] and #[[file:.env]]", "holds credentials"),
+                                (".kiro/steering/x.md", "#[[file:../x]]", "outside this checkout")):
+            with self.subTest(name):
+                (self.top / name).parent.mkdir(parents=True, exist_ok=True)
+                (self.top / name).write_text(text, encoding="utf-8")
+                code, said, err = self.start("kiro")
+                self.assertEqual((code, said, self.seen), (1, None, None))
+                self.assertIn(why, err)
+                (self.top / name).unlink()
+        (self.top / ".kiro" / "steering" / "x.md").write_text("See #[[file:src/a.py]]", encoding="utf-8")
+        self.assertEqual(self.start("kiro")[0], 0)
 
     def test_copilot_wont_start_with_a_prompt_the_system_would_cut(self):
         code, _, err = self.start("copilot", prompt="x" * 600000)
@@ -325,7 +354,11 @@ class Guard(Base):
 
     def test_the_checkout_is_open_and_nothing_else_is(self):
         os.symlink(str(self.tmp), str(self.top / "way-out"))
+        os.symlink(str(self.top / "src" / "deep" / "er"), str(self.top / "down"))
+        (self.top / "src" / "deep" / "er").mkdir(parents=True)
         for what in ("read", "write", "edit", "glob"):
+            self.each(what, "down/../../a.py", False)  # a.py or ../a.py: it depends who's asked
+            self.each(what, "down/../../../x", False)
             self.each(what, str(self.top / "src" / "a.py"), True)
             self.each(what, "src/new.py", True)
             for path in ("../x", "/etc/hosts", "~/x", "src/../../x", str(self.top) + "-other/x", "way-out/x"):
@@ -355,7 +388,7 @@ class Guard(Base):
                         "git rm a\ncurl x", "git commit -m x", "git rm --pathspec-from-file=/etc/hosts", "git -C / rm x", "mkdir -m 777 x",
                         "mkdir ../x", "mkdir 'a' '/tmp/x'", "curl x", "python3 -c 1", "", "PATH=. mkdir x", "mkdir \"$HOME/x\"", "/bin/mkdir x",
                         "mkdir a\\", "mkdir ~/x", "mkdir {a,/tmp/b}", "git rm ':(top)x'",
-                        "git rm 'src/*'", "git rm -r .claude", "git rm -r ."):
+                        "git rm 'src/*'", "git rm '\\.claude/settings.json'", "git rm '.\\claude'", "git rm -r .claude", "git rm -r ."):
             self.each("run", command, False)
 
     def test_goose_reads_with_its_shell_and_only_reads(self):
@@ -377,6 +410,26 @@ class Guard(Base):
         for pattern, want in (("**/*.py", True), ("../**", False), ("/etc/*", False), (".env", False), ("**/.env", False)):
             for tool, name in (("opencode", "glob"), ("copilot", "Glob"), ("kiro", "glob")):
                 self.assertEqual(self.may(tool, {"tool_name": name, "tool_input": {"pattern": pattern}, "cwd": str(self.top)}), want, (tool, pattern))
+
+    def test_a_search_inside_files_cant_take_in_credentials(self):
+        def may(path=None, include=None, pattern="x"):
+            answers = set()
+            for tool, name, key in (("opencode", "grep", "include"), ("copilot", "Grep", "glob"), ("kiro", "grep", "include")):
+                data = {k: v for k, v in (("pattern", pattern), ("path", path), (key, include)) if v}
+                answers.add(self.may(tool, {"tool_name": name, "tool_input": data, "cwd": str(self.top)}))
+            self.assertEqual(len(answers), 1)
+            return answers.pop()
+        self.assertTrue(may())
+        (self.top / "conf").mkdir()
+        (self.top / "conf" / ".env.local").write_text("x", encoding="utf-8")
+        (self.top / "conf" / "a.pem").write_text("x", encoding="utf-8")
+        for path, include in ((None, None), (".", None), ("conf", None), (None, "*"), (None, ".env*"), (None, "*.{pem,py}"), (None, "*.local"),
+                              (None, "**/*.PEM"), (None, "!*.py"), (None, "*.{py,{pem,x}}"), (None, "*.py,*.pem"), ("conf/a.pem", None)):
+            self.assertFalse(may(path, include), (path, include))
+        for path, include in (("src", None), (None, "*.py"), (None, "**/*.{js,ts}"), ("src/a.py", None)):
+            self.assertTrue(may(path, include), (path, include))
+        self.assertFalse(self.may("kiro", {"tool_name": "read", "cwd": str(self.top), "tool_input": {
+            "operations": [{"mode": "Search", "path": "conf", "pattern": "x"}]}}))
 
     def test_every_path_of_a_kiro_read_is_checked(self):
         def may(*operations):
