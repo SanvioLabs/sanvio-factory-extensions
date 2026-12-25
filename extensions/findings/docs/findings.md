@@ -64,9 +64,11 @@ start it again:
 
 Before each pull request, the hook looks for the `Findings:` line the ticket was
 drafted with. If there is one, it scans the commit the work started from and the
-commit with the fix. **It passes only if that rule's total in the whole repo fell
-by at least as many as the ticket names.** So renaming a variable, or moving the
-problem to another file, doesn't pass.
+commit with the fix. **It passes only if the findings the ticket names are gone,
+and the rule's number fell by at least that many, in their files and in the whole
+repo.** So renaming a variable, moving the problem to another file, or fixing
+different findings of the same rule doesn't pass. Nor does a file the scanner can
+no longer read, such as one with a syntax error.
 
 If it fails, no pull request opens. The issue is blocked, and the reason is in
 `hooks.txt`, in the issue's folder under `.loop/`. A ticket with no `Findings:`
@@ -83,7 +85,7 @@ committed there.
 
 The check also fails if the change:
 
-- adds an ignore comment, such as `noqa`, `nosec`, `eslint-disable` or `NOSONAR`
+- adds or changes an ignore comment, such as `noqa`, `nosec`, `eslint-disable` or `NOSONAR`
 - changes the scanner's settings, a baseline or `.gitignore`
 
 Sometimes that's the right answer. A person decides, and opens that pull request

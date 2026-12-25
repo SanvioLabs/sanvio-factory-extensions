@@ -38,11 +38,10 @@ MAX_FILE = 5 * 1000 * 1000
 PER_TICKET = 10
 LEVELS = ("error", "warning", "note", "none", "unknown")
 
-TOOL = re.compile(r"^[A-Za-z0-9][\w.+ -]{0,39}$", re.A)
-RULE = re.compile(r"^[A-Za-z0-9@][\w.@:/-]{0,149}$", re.A)
-PLACE = re.compile(r"^[^\x00-\x1f\x7f`<>|\"*?\\]{1,400}$")
-ID = re.compile(r"^f-[0-9a-f]{12}$")
-REPO = re.compile(r"^[\w.-]+/[\w.-]+$", re.A)
+TOOL = re.compile(r"[A-Za-z0-9][\w.+ -]{0,39}", re.A)
+RULE = re.compile(r"[A-Za-z0-9@][\w.@:/-]{0,149}", re.A)
+PLACE = re.compile(r"[^\x00-\x1f\x7f`<>|\"*?\\]{1,400}")
+REPO = re.compile(r"[\w.-]+/[\w.-]+", re.A)
 NAMED = re.compile(r"^Findings: `([^`\n]+)` `([^`\n]+)`((?: f-[0-9a-f]{12})+)[ \t\r]*$", re.M)
 
 SECRET_TOOLS = re.compile(r"gitleaks|trufflehog|detect-secrets|gitguardian|ggshield", re.I)
@@ -53,7 +52,9 @@ SECRET_RULES = re.compile(r"hard.?coded.?(passw|secret|key|token|cred)|(^|[^a-z]
 SILENCES = re.compile(r"\bnoqa\b|\bnosec\b|\bnosemgrep\b|eslint-disable|\bNOSONAR\b|gitleaks:allow|type:\s*ignore|"
                       r"@SuppressWarnings|SuppressMessage|pragma warning disable|\bnolint\b|rubocop:disable|"
                       r"trivy:ignore|checkov:skip|tfsec:ignore|pylint:\s*disable|@ts-(ignore|expect-error|nocheck)|"
-                      r"\blgtm\[|\bcodeql\[|@phpstan-ignore|biome-ignore|@Suppress\(")
+                      r"\blgtm\[|\bcodeql\[|@phpstan-ignore|biome-ignore|@Suppress\(", re.I)
+# A rule a scanner reports when it can't read a file, and so finds nothing else in it.
+UNREAD = re.compile(r"syntax|pars(e|er|ing).?(error|fail)|(^|\W)fatal", re.I)
 PROSE = (".md", ".rst", ".txt")
 # Files that tell a scanner what to skip. .gitignore is one: Ruff and Semgrep both read it.
 SETTINGS = re.compile(r"(^|/)(\.?ruff\.toml|\.semgrepignore|\.semgrep(\.ya?ml|/.*)|\.gitleaks\.toml|\.gitleaksignore|"
@@ -185,27 +186,30 @@ class Lines:
 
 
 def parse(report, root):
-    """({tool: {id: finding}}, {tool: Counter of silenced results by rule}, how many were left out). Every tool the
-    report names is in both, one that found nothing included."""
-    found, silenced, left, lines = defaultdict(list), {}, 0, Lines(root)
+    """({tool: {id: finding}}, {tool: Counter of silenced results by rule}, how many were left out, how many times the
+    scanner said it couldn't read something). Every tool the report names is in the first two, one that found nothing
+    included."""
+    found, silenced, left, unread, lines = defaultdict(list), {}, 0, 0, Lines(root)
     try:
         for run in report["runs"]:
             tool = run["tool"]["driver"]["name"]
-            if not TOOL.match(tool):
+            if not TOOL.fullmatch(tool):
                 raise Refused("the report's tool has a name that can't be used")
             if any(one.get("executionSuccessful") is False for one in run.get("invocations") or []):
                 raise Refused("{} says its own scan failed".format(tool))
+            unread += sum(len(one.get("toolExecutionNotifications") or []) for one in run.get("invocations") or [])
             found[tool], silent = found[tool], silenced.setdefault(tool, Counter())
             for result in run.get("results") or []:
                 if result.get("kind", "fail") != "fail" or result.get("baselineState") == "absent":
                     continue
                 rule, about = rule_of(result, run)
+                unread += rule is None or bool(UNREAD.search(str(rule)))
                 try:
                     place = result["locations"][0]["physicalLocation"]
                     path = file_of(place, run, root)
                 except (KeyError, IndexError, TypeError):
                     place, path = {}, None
-                if not isinstance(rule, str) or not RULE.match(rule) or not path or not PLACE.match(path):
+                if not isinstance(rule, str) or not RULE.fullmatch(rule) or not path or not PLACE.fullmatch(path):
                     left += 1
                     continue
                 if any(one.get("status", "accepted") == "accepted" for one in result.get("suppressions") or []):
@@ -218,19 +222,19 @@ def parse(report, root):
                 found[tool].append((path, line, rule, level if level in LEVELS else "unknown", secret))
     except (KeyError, IndexError, TypeError, AttributeError):
         raise Refused("the report isn't put together as SARIF 2.1.0 says")
-    return {tool: with_ids(tool, items, lines) for tool, items in found.items()}, silenced, left
+    return {tool: with_ids(tool, items, lines) for tool, items in found.items()}, silenced, left, unread
 
 
 def with_ids(tool, items, lines):
     """{id: finding}. The ID holds the line's text and not its number, so it survives lines added above. A secret's
-    leaves the text out: a hash of a short one could be guessed back."""
+    leaves the text out: a hash of a short one could be guessed back. "text" is for judge(), and never saved."""
     out, seen = {}, Counter()
     for path, line, rule, level, secret in sorted(items):
         same = (rule, path, "" if secret else lines.at(path, line))
         seen[same] += 1
         text = json.dumps([tool, *same, seen[same]])
         out["f-" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:12]] = {
-            "rule": rule, "path": path, "line": line, "level": level, "secret": secret}
+            "rule": rule, "path": path, "line": line, "level": level, "secret": secret, "text": same[2]}
     return out
 
 
@@ -253,14 +257,15 @@ def saved(root):
 
 def read(report, folder, kind, root=ROOT, out=print):
     repo_root = top_of(folder)
-    found, silenced, left = parse(load(report), repo_root)
+    found, silenced, left, _ = parse(load(report), repo_root)
     repo = repo_of(repo_root)
     path = home(root) / (re.sub(r"[^\w.-]", "--", repo) + ".json")
     mine = next((one for one in saved(root) if one["repo"] == repo), {"repo": repo, "tools": {}})
     mine["folder"] = str(repo_root)
     for tool, items in found.items():
         before = mine["tools"].get(tool)
-        mine["tools"][tool] = {"kind": kind, "findings": items}
+        mine["tools"][tool] = {"kind": kind, "findings": {
+            key: {name: item[name] for name in ("rule", "path", "line", "level", "secret")} for key, item in items.items()}}
         out("{}: {} finding{} in {}".format(tool, len(items), "" if len(items) == 1 else "s", repo))
         if before is not None:
             was = set(before["findings"])
@@ -427,7 +432,7 @@ def copy_of(checkout, commit, where):
 
 
 def scan(command, copy, tool, report):
-    """(findings, silenced by rule) from running command in copy. A scanner exits with an error when it finds
+    """(findings, silenced by rule, how much it couldn't read) from running command in copy. A scanner exits with an error when it finds
     something, so what it wrote decides and not its exit code."""
     path = '"{}"'.format(report) if os.name == "nt" else shlex.quote(str(report))
     # nosec B602: the factory's owner wrote this command in loop.json, and it runs through the shell on purpose
@@ -435,11 +440,11 @@ def scan(command, copy, tool, report):
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if not report.is_file():
         raise Refused("the {} scan wrote no report (exit {}), so the fix wasn't checked".format(tool, done.returncode))
-    found, silenced, _ = parse(load(report), copy)
+    found, silenced, left, unread = parse(load(report), copy)
     name = next((one for one in found if one.lower() == tool.lower()), None)
     if name is None:
         raise Refused("the scan's report isn't from {}, so the fix wasn't checked".format(tool))
-    return found[name], silenced[name]
+    return found[name], silenced[name], left + unread
 
 
 def scanner_part(path, text):
@@ -461,7 +466,7 @@ def scanner_part(path, text):
 
 def silencers(checkout, base, head, commands):
     """What the change did to quiet a scanner, as sentences."""
-    out, counts, path = [], Counter(), ""
+    out, counts, shown, path = [], Counter(), {}, ""
     diff = git(checkout, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "-U0", base, head)
     in_hunk = False
     for line in diff.split("\n"):
@@ -472,9 +477,12 @@ def silencers(checkout, base, head, commands):
         elif not in_hunk and line.startswith(("--- a/", "+++ b/")):
             path = line[6:].strip().strip('"')
         elif in_hunk and line[:1] in "+-" and not path.lower().endswith(PROSE):
-            for mark in SILENCES.finditer(line[1:]):
-                counts[mark.group(0)] += 1 if line[0] == "+" else -1
-    out += ["it adds {}".format(mark) for mark, n in sorted(counts.items()) if n > 0]
+            mark = SILENCES.search(line[1:])
+            if mark:
+                # To the end of the line and in this file: "noqa: E402" that became "noqa: E402, F401" is new.
+                key = (path, " ".join(line[1:][mark.start():].split()))
+                counts[key], shown[key] = counts[key] + (1 if line[0] == "+" else -1), mark.group(0)
+    out += sorted({"it adds or changes {} in {}".format(shown[key], key[0] or "a file") for key, n in counts.items() if n > 0})
     words = {w.strip("\"'").split("=")[-1].replace("\\", "/") for command in commands for w in command.split()}
     words = {w[2:] if w.startswith("./") else w for w in words}
     for path in git(checkout, "diff", "--name-only", "-z", "--no-renames", base, head).split("\0"):
@@ -491,18 +499,31 @@ def silencers(checkout, base, head, commands):
 
 
 def judge(tool, rule, ids, before, after):
-    """(whether the fix holds, what to say). before and after are each (findings, silenced by rule)."""
-    there = [key for key in ids if key in before[0]]
+    """(whether the fix holds, what to say). before and after are each what scan() gave. Three things must be so,
+    because each alone can be true of a change that isn't the fix: those very findings are gone, the rule's number fell
+    in each of their files, and it fell in the whole repo."""
+    there = [key for key in ids if key in before[0] and before[0][key]["rule"] == rule]
     if not there:
         return False, ("none of the ticket's findings are in a scan of the commit the work started from, so there's "
                        "nothing to check the fix against. Is it the same scan the report came from?")
+    if after[2] > before[2]:
+        return False, "{} couldn't read something it could before, so the fix wasn't checked. Is there a syntax " \
+                      "error?".format(tool)
+
+    def fell(part):
+        """Whether each part of the repo that part() names has as many fewer as the ticket names there."""
+        was, now = (Counter(part(i) for i in side[0].values() if i["rule"] == rule) for side in (before, after))
+        return all(was[key] - now[key] >= n for key, n in Counter(part(before[0][key]) for key in there).items())
+
     was, now = (sum(1 for item in side[0].values() if item["rule"] == rule) for side in (before, after))
     counts = "{} {}: {} before, {} after".format(tool, rule, was, now)
     if after[1][rule] > before[1][rule]:
         return False, "{}, but {} more are silenced".format(counts, after[1][rule] - before[1][rule])
-    if was - now < len(there):
-        return False, "{}. The ticket names {}, so at least one is still there or came back elsewhere".format(
-            counts, len(there))
+    # By the line's text and not by ID: with one of two identical lines fixed, the other takes the first one's ID.
+    if not fell(lambda item: (item["path"], item["text"])):
+        return False, "{}. At least one the ticket names is still there".format(counts)
+    if not fell(lambda item: item["path"]) or not fell(lambda item: None):
+        return False, "{}. The ticket's lines changed, but the problem is still there or came back elsewhere".format(counts)
     gone = "" if len(there) == len(ids) else " ({} of the ticket's {} were already gone)".format(
         len(ids) - len(there), len(ids))
     return True, "{}. The ticket's {} no longer reported{}".format(
@@ -517,13 +538,13 @@ def verify(repo, issue, checkout, base=None, root=ROOT, out=print):
                       "of loop.json")
     checkout = top_of(checkout)
     repo = repo or repo_of(checkout)
-    if not REPO.match(repo):
+    if not REPO.fullmatch(repo):
         raise Refused("{} has no GitHub repo as its origin, so the ticket can't be read".format(checkout))
     body = gh("issue", "view", str(issue), "-R", repo, "--json", "body", "-q", ".body")
     if body is None:
         raise Refused("couldn't read #{} in {}, so the fix wasn't checked".format(issue, repo))
     named = [(tool, rule, ids.split()) for tool, rule, ids in NAMED.findall(body)
-             if TOOL.match(tool) and RULE.match(rule)]
+             if TOOL.fullmatch(tool) and RULE.fullmatch(rule)]
     if not named:
         if re.search(r"\bf-[0-9a-f]{12}\b", body):
             raise Refused("#{} holds finding IDs, but its Findings: line was changed, so the fix wasn't "
