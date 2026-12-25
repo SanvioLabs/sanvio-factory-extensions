@@ -45,6 +45,9 @@ One agent session for each round that passes its tests and review, so usually on
 or two an issue. **`max_issue_cost_usd` doesn't count it.** What each one cost is
 in `security.jsonl`, in the issue's folder.
 
+On the small changes we tried it on, with Claude Code's default model, a review
+came to about 30 to 35 cents. A bigger change costs more.
+
 It uses the loop's `reader_agent`. To use another model, name it in `loop.json`:
 
 ```json
@@ -65,6 +68,10 @@ the `evals` extension on:
 ```bash
 ./factory evals security      # says how many sessions it will start, and waits for a yes
 ```
+
+On 2026-12-24 Claude Code's default model got all twelve right, once each, for
+$3.53. That's a small set, and one run of it: run it yourself after you change
+the model or the instructions.
 
 ## What it can and can't do
 
