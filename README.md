@@ -9,6 +9,7 @@ factory turns on with a pull request and can take out the same way.
 
 | Extension | Does |
 |---|---|
+| [`agents`](extensions/agents/) | Builds with OpenCode, Goose, GitHub Copilot CLI or Kiro in place of Claude Code, each held to the issue's checkout, and plans and reviews with a model on your own machine. [Its guide](extensions/agents/docs/agents.md) has how |
 | [`azure-devops`](extensions/azure-devops/) | Runs your factory's loop on Azure Boards and Azure Repos instead of GitHub, or Azure Boards with code on GitHub. Sign-in is your organisation's own, through `az login`. Epics and features are worked child by child in backlog order, and custom fields can go into the ticket. [Its guide](extensions/azure-devops/docs/azure-devops.md) has how |
 | [`voice`](extensions/voice/) | Lets you talk to your factory: a page on your own machine that listens, answers out loud, and starts the loop when you say yes. [Its guide](extensions/voice/docs/voice.md) has how |
 | [`discovery`](extensions/discovery/) | Shows a team where the factory could help: reads a repo and wiki pages, asks ten questions, and writes a report with a source for every claim and draft tickets. Run it alone or with someone leading. [Its guide](extensions/discovery/docs/discovery.md) has how |
