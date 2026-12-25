@@ -26,6 +26,11 @@ def command_problems(folder, found, skeleton):
         extensions.check_commands(commands, {item["to"] for item in found["files"]})
     except extensions.Refused as why:
         wrong.append(str(why))
+    if hasattr(extensions, "check_hooks"):  # from 2027.02
+        try:
+            extensions.check_hooks(found.get("hooks", {}), {item["to"] for item in found["files"]})
+        except extensions.Refused as why:
+            wrong.append(str(why))
     known = json.loads((skeleton / "extensions" / "known.json").read_text(encoding="utf-8")).get(folder.name)
     if known is not None and sorted(known.get("commands", [])) != sorted(commands):
         wrong.append("known.json in the skeleton gives its commands as {}, and extension.json as {}".format(

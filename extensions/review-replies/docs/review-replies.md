@@ -53,7 +53,15 @@ Each one ends "Written by the factory's agent", so nobody takes it for you.
 ## Running it unattended
 
 `run --send` prepares and sends without anyone reading it first. To do that
-whenever the loop looks for work, add a hook to `loop.json`:
+whenever the loop looks for work, turn its hook on, then stop the loop and start
+it again:
+
+```bash
+./factory hooks on review-replies
+```
+
+It shows what will run and asks first. `./factory hooks off review-replies` turns
+it off. In a factory from before 2027.02, add the hook to `loop.json` by hand:
 
 ```json
 {"hooks": [{"at": "pre:discover", "run": "python3 scripts/replies.py run --send", "timeout": 3600}]}

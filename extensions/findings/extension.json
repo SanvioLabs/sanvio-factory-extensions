@@ -2,6 +2,11 @@
   "name": "findings",
   "description": "Work down a scanner's report: pick what's real, draft a few tickets for the loop, and scan again before a fix's pull request opens",
   "commands": {"findings": {"script": "scripts/findings.py", "help": "Turn a scanner's report into tickets, and check each fix"}},
+  "hooks": {
+    "verify": {"at": "pre:scale", "script": "scripts/findings.py", "args": ["verify"], "timeout": 900, "on_fail": "block",
+               "help": "Scan again, and stop a fix that left the finding in or silenced the scanner",
+               "needs": {"findings.scans": "Name the scan command for each repo: docs/findings.md shows how"}}
+  },
   "files": [
     {"from": "extensions/findings/scripts/findings.py", "to": "scripts/findings.py"},
     {"from": "extensions/findings/skills/fix-findings/SKILL.md", "to": "skills/fix-findings/SKILL.md"},
@@ -25,6 +30,6 @@
   "loop_keys": ["findings"],
   "setup": [
     "Run your scanner so it writes SARIF, then run ./factory findings read <report> --in projects/<name> (python3 scripts/findings.py read in a factory from before 2027.01) and ask your agent to work through the findings",
-    "To have the loop scan again before each fix's pull request, add the two entries in docs/findings.md to loop.json, then stop the loop and start it again"
+    "To have the loop scan again before each fix's pull request, add your scan command to loop.json as docs/findings.md shows, run ./factory hooks on findings (before 2027.02, add the hook by hand), then stop the loop and start it again"
   ]
 }
