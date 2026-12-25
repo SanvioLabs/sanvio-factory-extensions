@@ -86,7 +86,8 @@ reading this code? If yes, delete it.
 
 ## Report
 
-Write it while you still have room to finish it. Use exactly this shape:
+Write it while you still have room to finish it. Use exactly this shape, without
+putting the report in a code block:
 
 ```
 **Verdict:** NOT-READY
@@ -108,7 +109,8 @@ Two or three sentences: the biggest risk, what to do first, and the bar you used
   nowhere else at the start of a line. NOT-READY means at least one Critical or
   High finding. READY means you tried to break in and found no way.
 - Each finding is a `###` heading that starts with `Critical:`, `High:`,
-  `Medium:` or `Low:`. The most serious first, ten at most.
+  `Medium:` or `Low:`, with the parts shown under it. The most serious first, ten
+  at most.
 - **Where** is always `file:line`.
 - **Not checked** says what you couldn't look at and why. A gap named plainly is
   worth more than a confident report with a silent hole in it.
