@@ -37,6 +37,7 @@ LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 MARK = re.compile(r"<!-- loop-reply(?: ([a-z]\d+))? -->")
 DID = ("fixed", "answered", "declined", "nothing")
 COMMENT_CAP, REPLY_CAP = 4000, 2000
+TRIES = 3  # how often the same comments may end in an error before they're left
 QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
 pullRequest(number: $number) { number title url state headRefOid headRefName isCrossRepository
 reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved comments(first: 100) { pageInfo { hasNextPage }
@@ -280,6 +281,21 @@ class Replies:
 
     # -- the work ---------------------------------------------------------
 
+    def unattended(self, number, send):
+        """run(), as the loop's hook calls it each time it looks for work: only what's new since the last time, so
+        an answer that never passed isn't paid for again every minute. A person who names the number runs it anyway."""
+        pull, ready = self.read(number), self.saved("ready", number)
+        if ready and not self.changed_since(ready, pull):
+            if send:
+                self.send(number)
+        elif self.saved("tried", number) != self.asked(pull) and self.run(number) and send:
+            self.send(number)
+
+    @staticmethod
+    def asked(pull):
+        """What an answer is an answer to."""
+        return {"head": pull["headRefOid"], "waiting": {w["id"]: w["last"] for w in pull["waiting"]}}
+
     def run(self, number):
         """Prepare an answer to one pull request. True when there's one to send."""
         pull = self.read(number)
@@ -293,19 +309,23 @@ class Replies:
             self.loop.log("IDLE", "nothing to answer on pull request {}".format(number))
             return False
         tree, head = self.checkout(pull, issue), pull["headRefOid"]
+        (self.dir / "tried-{}.json".format(number)).unlink(missing_ok=True)
         (self.dir / "issue-{}".format(issue)).mkdir(exist_ok=True)
         self.loop.current, self.loop.spent[issue] = issue, 0.0
         self.loop.log("PICKED", "{} to answer on pull request {}".format(
             "one comment" if len(waiting) == 1 else "{} comments".format(len(waiting)), number), issue)
         try:
             ready = self.rounds(pull, issue, waiting, tree)
-        except BaseException:
+        except BaseException as err:
             self.put_back(tree, head)
+            if isinstance(err, Refused):  # such as a commit hook that says no, after the agent was paid for
+                self.failed(pull, issue, str(err))
             raise
         if ready is None:
             self.put_back(tree, head)
             return False
         self.save("ready", number, ready)
+        (self.dir / "failed-{}.json".format(number)).unlink(missing_ok=True)
         self.loop.log("READY", "pull request {}: read it with show {}, then send {}".format(number, number, number), issue)
         return True
 
@@ -323,12 +343,10 @@ class Replies:
         for n in range(1, cfg["max_rounds"] + 1):
             over = self.loop.over_budget(issue)
             if over:
-                self.loop.log("GAVE UP", over, issue)
-                return None
+                return self.give_up(pull, issue, over)
             code, said = self.loop.agent("agent", build_prompt(pull, waiting, ticket, wrong), tree)
             if code != 0:
-                self.loop.log("GAVE UP", "the agent failed (exit {})".format(code), issue)
-                return None
+                return self.failed(pull, issue, "the agent failed (exit {})".format(code))
             self.git(tree, "add", "-A")
             changed = self.git(tree, "diff", "--cached", "--name-only", head)
             if changed:  # one commit, however many rounds it takes, and made before the tests can leave files about
@@ -361,7 +379,12 @@ class Replies:
                         "items": [dict(answers[w["id"]], id=w["id"], where=w["where"], link=w["link"], last=w["last"])
                                   for w in waiting]}
             wrong = "REVIEW:\n{}\n\nTESTS:\n{}".format(review.strip(), loop.tail(tests))
-        self.loop.log("GAVE UP", "no answer passed in {} rounds. Its change was thrown away".format(cfg["max_rounds"]), issue)
+        return self.give_up(pull, issue, "no answer passed in {} rounds. Its change was thrown away".format(cfg["max_rounds"]))
+
+    def give_up(self, pull, issue, why):
+        """Leave these comments until one changes or a person runs it."""
+        self.save("tried", pull["number"], self.asked(pull))
+        self.loop.log("GAVE UP", why, issue)
         return None
 
     def prepared(self, number):
@@ -383,16 +406,36 @@ class Replies:
             out.append("No code changes.")
         return "\n".join(out)
 
+    def failed(self, pull, issue, why):
+        """An error may pass, such as being signed out, so the next look tries again. But a session can be paid for
+        before it fails or runs out of time, so TRIES on the same comments is the end of it."""
+        before, asked = self.saved("failed", pull["number"]) or {}, self.asked(pull)
+        count = before.get("count", 0) + 1 if before.get("asked") == asked else 1
+        self.save("failed", pull["number"], {"asked": asked, "count": count})
+        if count >= TRIES:
+            return self.give_up(pull, issue, "{}, {} times on the same comments".format(why, count))
+        self.loop.log("GAVE UP", "{}. The next run tries again".format(why), issue)
+        return None
+
+    def changed_since(self, ready, pull):
+        """Why what was prepared no longer fits the pull request, or None."""
+        number = ready["number"]
+        if pull["headRefOid"] not in (ready["head"], ready["commit"]):
+            return "someone pushed to pull request {} since. Run it again".format(number)
+        now = self.asked(pull)["waiting"]
+        left = [i for i in ready["items"] if i["id"] not in ready["posted"]]
+        if any(now.get(i["id"]) != i["last"] for i in left) or set(now) - {i["id"] for i in ready["items"]}:
+            return "the comments on pull request {} have changed since. Run it again".format(number)
+        return None
+
     def send(self, number):
         """Push what was prepared, then post each reply. A send that failed part way carries on where it stopped."""
         ready, pull = self.prepared(number), self.read(number)
         self.usable(pull)
-        if pull["headRefOid"] not in (ready["head"], ready["commit"]):
-            raise Refused("someone pushed to pull request {} since. Run it again".format(number))
-        now = {w["id"]: w["last"] for w in pull["waiting"]}
+        why = self.changed_since(ready, pull)
+        if why:
+            raise Refused(why)
         left = [i for i in ready["items"] if i["id"] not in ready["posted"]]
-        if any(now.get(i["id"]) != i["last"] for i in left) or set(now) - {i["id"] for i in ready["items"]}:
-            raise Refused("the comments on pull request {} have changed since. Run it again".format(number))
         if ready["commit"] and pull["headRefOid"] != ready["commit"]:
             self.git(None, "push", "-q", "origin", "{}:refs/heads/{}".format(ready["commit"], ready["branch"]))
             self.loop.log("PUSHED", "{} to {}".format(ready["commit"][:7], ready["branch"]), ready["issue"])
@@ -425,7 +468,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="the loop's open pull requests, and what waits on each")
-    run = sub.add_parser("run", help="prepare an answer; with no number, to every one that waits")
+    run = sub.add_parser("run", help="prepare an answer; with no number, to every one with something new")
     run.add_argument("number", type=int, nargs="?")
     run.add_argument("--send", action="store_true", help="push and reply without a person reading it first")
     for name, about in (("show", "read what was prepared"), ("send", "push the change and post the replies")):
@@ -445,7 +488,9 @@ def main(argv=None):
                 found = replies.read(pull["number"])
                 print("#{} {}: {} waiting{}{}".format(
                     pull["number"], pull["title"], len(found["waiting"]),
-                    ", an answer is prepared" if replies.saved("ready", pull["number"]) else "",
+                    ", an answer is prepared" if replies.saved("ready", pull["number"]) else
+                    ", and it gave up on them: comment again, or run it by number"
+                    if found["waiting"] and replies.saved("tried", pull["number"]) == replies.asked(found) else "",
                     ", and comments by {}, who can't write here".format(", ".join(found["others"])) if found["others"] else ""))
             return 0
         if not replies.loop.take_lock():
@@ -458,7 +503,9 @@ def main(argv=None):
                     return 0
                 for number in [args.number] if args.number else [p["number"] for p in replies.pulls()]:
                     try:
-                        if replies.run(number) and args.send:
+                        if not args.number:
+                            replies.unattended(number, args.send)
+                        elif replies.run(number) and args.send:
                             replies.send(number)
                     except (Refused, adapters.AdapterError) as err:
                         if args.number:
