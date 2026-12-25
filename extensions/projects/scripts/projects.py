@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run the loop on a code repo cloned under projects/, with the factory's rules.
 
-    python3 scripts/projects.py run <name> [--once] [--issue N] [--dry-run]
-    python3 scripts/projects.py stop <name>
-    python3 scripts/projects.py list
+    ./factory projects run <name> [--once] [--issue N] [--dry-run]
+    ./factory projects stop <name>
+    ./factory projects list
 
 `run` works projects/<name>'s GitHub repo: its ready issues, its pull requests and its own tests. Every prompt
 starts with the factory's AGENTS.md, then the project's own AGENTS.md (or CLAUDE.md). The loop's state stays in

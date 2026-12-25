@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Answer the review comments on the loop's pull requests: make the change, check it, then push and reply.
 
-    python3 scripts/replies.py list          # the loop's open pull requests, and how many comments wait on each
-    python3 scripts/replies.py run 34        # prepare an answer to pull request 34. Nothing leaves this machine
-    python3 scripts/replies.py show 34       # read what it prepared: the change and every reply
-    python3 scripts/replies.py send 34       # push the change and post the replies
-    python3 scripts/replies.py run --send    # every waiting pull request, prepared and sent, for running unattended
+    ./factory replies list          # the loop's open pull requests, and how many comments wait on each
+    ./factory replies run 34        # prepare an answer to pull request 34. Nothing leaves this machine
+    ./factory replies show 34       # read what it prepared: the change and every reply
+    ./factory replies send 34       # push the change and post the replies
+    ./factory replies run --send    # every waiting pull request, prepared and sent, for running unattended
 
 For each pull request, an agent makes the changes the comments ask for in the issue's own checkout and drafts a reply
 to each. This script then runs your tests, and a second agent, which never edits, checks the change and the replies
@@ -27,6 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loop  # noqa: E402 (beside this file)
+
+# What a person types to run this. A factory from before 2027.01 has no ./factory.
+TYPED = "./factory replies" if (ROOT / "factory").is_file() else "python3 scripts/replies.py"
 import adapters  # noqa: E402
 
 BRANCH = re.compile(r"^loop/issue-(\d+)$")
@@ -364,7 +367,7 @@ class Replies:
     def prepared(self, number):
         ready = self.saved("ready", number)
         if not ready:
-            raise Refused("nothing is prepared for pull request {}. Prepare it: scripts/replies.py run {}".format(number, number))
+            raise Refused("nothing is prepared for pull request {}. Prepare it: {} run {}".format(number, TYPED, number))
         return ready
 
     def show(self, number):

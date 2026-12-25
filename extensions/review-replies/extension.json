@@ -1,6 +1,7 @@
 {
   "name": "review-replies",
   "description": "Answer review comments on the loop's pull requests: an agent makes the change and drafts each reply, your tests and a second agent check them, and you send",
+  "commands": {"replies": {"script": "scripts/replies.py", "help": "Answer review comments on the loop's pull requests"}},
   "files": [
     {"from": "extensions/review-replies/scripts/replies.py", "to": "scripts/replies.py"},
     {"from": "extensions/review-replies/skills/review-replies/SKILL.md", "to": "skills/review-replies/SKILL.md"},
@@ -23,7 +24,7 @@
   },
   "loop_keys": ["replies"],
   "setup": [
-    "Comment on a pull request the loop opened, then run python3 scripts/replies.py run <its number>",
+    "Comment on a pull request the loop opened, then run ./factory replies run <its number> (python3 scripts/replies.py run in a factory from before 2027.01)",
     "If a review bot's comments should count, name it in loop.json: \"replies\": {\"trust\": [\"its-login\"]}"
   ]
 }

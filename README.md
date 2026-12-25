@@ -24,19 +24,28 @@ The skeleton's other extension, workflows, lives in
 From your factory's root, on a machine where `gh` is signed in:
 
 ```bash
+./factory add projects
+```
+
+That opens a pull request in your factory that copies the extension's files in.
+Merge it, then do the setup lines it lists. `./factory remove projects` takes it
+out the same way, and `./factory` lists the commands your extensions bring.
+
+A factory from before 2027.01 has no `./factory`. Name the source there:
+
+```bash
 python3 scripts/extensions.py add projects --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/projects
 ```
 
-Or `add azure-devops ... --path extensions/azure-devops` for Azure DevOps. That opens a
-pull request in your factory that copies the extension's files in. Merge it, then do the setup lines it prints. `remove projects` takes it
-out the same way. Your factory's `scripts/loop.py` needs to be from the
+Your factory's `scripts/loop.py` needs to be from the
 skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 
 ## What an extension's folder holds
 
 An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`
-and `tests/`. Nothing about an extension lives outside its folder.
+and `tests/`. Nothing about an extension lives outside its folder. Its `commands`
+name what a person types after `./factory`, such as `./factory voice`.
 
 ## Tests
 

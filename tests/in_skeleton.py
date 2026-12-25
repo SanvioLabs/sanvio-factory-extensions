@@ -6,6 +6,8 @@
 SKELETON is a clone of sanvio-factory-skeleton to copy the files into, so use one you can throw away.
 CI runs this. A new folder under extensions/ needs no change here or in CI. Python 3.9+.
 """
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +16,32 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def problems(folder, found, check_to):
+def command_problems(folder, found, skeleton):
+    """What's wrong with the commands it brings to ./factory, in a skeleton that has one (SPEC-009 there)."""
+    if not (skeleton / "factory").is_file():
+        return []
+    import extensions
+    wrong, commands = [], found.get("commands", {})
+    try:
+        extensions.check_commands(commands, {item["to"] for item in found["files"]})
+    except extensions.Refused as why:
+        wrong.append(str(why))
+    known = json.loads((skeleton / "extensions" / "known.json").read_text(encoding="utf-8")).get(folder.name)
+    if known is not None and sorted(known.get("commands", [])) != sorted(commands):
+        wrong.append("known.json in the skeleton gives its commands as {}, and extension.json as {}".format(
+            sorted(known.get("commands", [])), sorted(commands)))
+    # A person is told the command. The older form is named beside 2027.01, hooks and CI run the script, and
+    # Windows' py -3 line is for text PowerShell can't pass.
+    scripts = "|".join(re.escape(what["script"]) for what in commands.values())
+    excused = re.compile(r'2027\.01|"run": |in its CI|^`?py -3 ')
+    for path in sorted((folder / "docs").rglob("*.md")) + [folder / "extension.json"] if scripts else []:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.search(r"(python3|py -3) ({})".format(scripts.replace("/", r"[/\\]")), line) and not excused.search(line):
+                wrong.append("{} names a script that has a command: {}".format(path.name, line.strip()))
+    return wrong
+
+
+def problems(folder, found, check_to, skeleton):
     """What's wrong with an extension's folder, as a list of sentences."""
     wrong = []
     if found["name"] != folder.name:
@@ -27,6 +54,7 @@ def problems(folder, found, check_to):
     wrong += ["{} isn't in its extension.json, so no factory would get it".format(path) for path in sorted(held - listed)]
     for item in found["files"]:
         check_to(item["to"])
+    wrong += command_problems(folder, found, skeleton)
     if not any(item["to"].startswith("tests/test_") for item in found["files"]):
         wrong.append("it has no tests")
     return wrong
@@ -48,7 +76,7 @@ def main(argv):
             continue
         print("== " + folder.name, flush=True)
         found = extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8"))
-        wrong = problems(folder, found, extensions.check_to)
+        wrong = problems(folder, found, extensions.check_to, skeleton)
         if wrong:
             print("\n".join(wrong), flush=True)
             failed.append(folder.name)

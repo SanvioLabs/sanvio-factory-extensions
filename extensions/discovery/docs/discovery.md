@@ -42,7 +42,7 @@ page, or something you said. A script checks that each file and line exists and
 that each question was really answered, and fails the report otherwise:
 
 ```bash
-python3 scripts/discovery.py check <name>
+./factory discovery check <name>
 ```
 
 It can't check that the source supports the claim. A second agent reads for
@@ -62,12 +62,19 @@ that, and so should you.
 The skill runs these for you.
 
 ```bash
-python3 scripts/discovery.py start acme                # begin, or see where you left off
-python3 scripts/discovery.py repo acme projects/app    # read a repo
-python3 scripts/discovery.py page acme "Release guide, https://wiki.example/release"
-python3 scripts/discovery.py status acme
-python3 scripts/discovery.py check acme
+./factory discovery start acme                # begin, or see where you left off
+./factory discovery repo acme projects/app    # read a repo
+./factory discovery page acme "Release guide, https://wiki.example/release"
+./factory discovery status acme
+./factory discovery check acme
 ```
+
+In a factory from before 2027.01, type `python3 scripts/discovery.py` in place of
+`./factory discovery`.
+
+In PowerShell, a link or text holding `&`, `|`, `^`, `%` or a double quote
+doesn't get through `./factory` whole. Give it to the script instead:
+`py -3 scripts\discovery.py page acme 'https://wiki.example/a?b=1&c=2'`.
 
 With the `pqc` extension on, the session also offers a post-quantum scan of the
 same repo.

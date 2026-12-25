@@ -1,6 +1,7 @@
 {
   "name": "discovery",
   "description": "A discovery session that shows a team where the factory could help: reads their repo and wiki, asks ten questions, and writes a sourced report with draft tickets",
+  "commands": {"discovery": {"script": "scripts/discovery.py", "help": "Find out what the factory could do for a team, and check the report"}},
   "files": [
     {"from": "extensions/discovery/scripts/discovery.py", "to": "scripts/discovery.py"},
     {"from": "extensions/discovery/skills/discovery/SKILL.md", "to": "skills/discovery/SKILL.md"},

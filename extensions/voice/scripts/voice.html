@@ -214,7 +214,7 @@ async function say(text) {
   if ($("free").checked) listen(true);  // so "stop the loop" is heard while an answer is on its way
   let found;
   try { found = await call("/api/say", {text}); }
-  catch (err) { found = {say: err.message === "Failed to fetch" ? "I've lost the factory. Start scripts/voice.py again." : err.message}; }
+  catch (err) { found = {say: err.message === "Failed to fetch" ? "I've lost the factory. Start voice again." : err.message}; }
   asking--;
   choose(!!found.confirm);
   speak(found.say, found.confirm ? "listen" : "");

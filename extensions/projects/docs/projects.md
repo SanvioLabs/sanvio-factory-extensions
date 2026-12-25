@@ -7,14 +7,17 @@ that repo's GitHub issues and opens its pull requests there. The skeleton's
 loop opens pull requests and never merges them; that holds here too.
 
 ```bash
-python3 scripts/projects.py run app        # projects/app's ready issues, until none are left
-python3 scripts/projects.py run app --once # one issue, then stop
-python3 scripts/projects.py stop app       # that project's loop ends at its next step
-python3 scripts/projects.py list           # each project: running or stopped, its issue, how many wait
+./factory projects run app        # projects/app's ready issues, until none are left
+./factory projects run app --once # one issue, then stop
+./factory projects stop app       # that project's loop ends at its next step
+./factory projects list           # each project: running or stopped, its issue, how many wait
 ```
 
+In a factory from before 2027.01, type `python3 scripts/projects.py` in place of
+`./factory projects`.
+
 Each project is a loop of its own, so run one per project, in its own
-terminal or service. They run beside the factory's own `scripts/loop.py run`
+terminal or service. They run beside the factory's own `./factory run`
 and share nothing: each has its own lock, log and status.
 
 ## Put a project on the loop
@@ -34,7 +37,7 @@ and share nothing: each has its own lock, log and status.
    cd projects/<name> && gh label create loop-ready && gh label create loop-blocked
    ```
 
-4. Label an issue there `loop-ready`, then `python3 scripts/projects.py run <name>`
+4. Label an issue there `loop-ready`, then `./factory projects run <name>`
    from the factory's root.
 
 ## What a project's `loop.json` may set

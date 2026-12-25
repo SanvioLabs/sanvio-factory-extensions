@@ -1,6 +1,7 @@
 {
   "name": "pqc",
   "description": "Review a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography",
+  "commands": {"pqc": {"script": "scripts/pqc.py", "help": "Find cryptography a quantum computer would break"}},
   "files": [
     {"from": "extensions/pqc/scripts/pqc.py", "to": "scripts/pqc.py"},
     {"from": "extensions/pqc/skills/pqc-review/SKILL.md", "to": "skills/pqc-review/SKILL.md"},
@@ -22,7 +23,7 @@
     ]
   },
   "setup": [
-    "Ask your agent for a post-quantum review of a repo under projects/, or run python3 scripts/pqc.py scan projects/<name>",
-    "To block new weak cryptography in a repo, run scripts/pqc.py baseline on it, commit pqc-baseline.json there, and run scripts/pqc.py gate in its CI"
+    "Ask your agent for a post-quantum review of a repo under projects/, or run ./factory pqc scan projects/<name> (python3 scripts/pqc.py scan in a factory from before 2027.01)",
+    "To block new weak cryptography in a repo, run ./factory pqc baseline on it (python3 scripts/pqc.py baseline in a factory from before 2027.01), commit pqc-baseline.json there, and run python3 scripts/pqc.py gate in its CI"
   ]
 }
