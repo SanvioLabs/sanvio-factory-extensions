@@ -221,7 +221,7 @@ class Scans(Case):
         self.assertIn("\n--- a/src/app.py\n+++ b/src/app.py\n", self.seen(".diff").read_text())
 
     def test_code_marked_as_not_text_still_shows(self):
-        self.commit(**{".gitattributes": "*.py -diff\n", "nul.js": "run()\n// \0\n", "logo.png": "\0png"})
+        self.commit(**{".gitattributes": "*.py -diff\n", "zero.js": "run()\n// \0\n", "logo.png": "\0png"})
         self.assertEqual(self.check()[0], 0)
         diff = self.seen(".diff").read_bytes()
         for part in (b"+    drop()", b"+run()", b"Binary files /dev/null and b/logo.png differ"):
