@@ -60,6 +60,15 @@ def problems(folder, found, check_to, skeleton):
     return wrong
 
 
+def old_folder(root=ROOT):
+    """A factory from 2026.12 looks for projects at the root, by name, and always will: it's in the version it has.
+    What's there is a copy of the real extension.json, whose paths start at the root, so it brings the same files."""
+    old = root / "projects" / "extension.json"
+    if old.is_file() and old.read_bytes() == (root / "extensions" / "projects" / "extension.json").read_bytes():
+        return []
+    return ["projects/extension.json isn't the same as extensions/projects/extension.json: copy it over"]
+
+
 def main(argv):
     if not argv or argv[0].startswith("-"):
         sys.exit(__doc__)
@@ -70,7 +79,7 @@ def main(argv):
     unknown = set(argv[1:]) - {folder.name for folder in folders}
     if unknown or not folders:
         sys.exit("no such extension: {}".format(", ".join(sorted(unknown)) or "extensions/ holds none"))
-    failed = []
+    failed = old_folder()
     for folder in folders:
         if argv[1:] and folder.name not in argv[1:]:
             continue
