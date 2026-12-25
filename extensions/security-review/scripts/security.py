@@ -145,6 +145,11 @@ def prompt(files, diff, ticket="", before="", root=ROOT):
     if any(STEERS.search(name) for name in files):
         out.append(" The files an agent takes instructions from are here as they were before the change. Read what it "
                    "does to them in the diff.")
+    hidden = re.findall(r"(?m)^Binary files (.*) differ$", diff)
+    if hidden:
+        out.append(part("Git was told, or took it, that these aren't text, so the change below doesn't show what's in them. A "
+                        "line in .gitattributes is enough to do that to code. Open each one that isn't an image, a font or the "
+                        "like", "\n".join(hidden[:200])))
     if before:
         out.append(part("What the last review of this change found. Say for each whether it's fixed now, and report it "
                         "again if it isn't", before))
