@@ -335,6 +335,71 @@ class CommandLine(Case):
         self.assertEqual(len(self.posts()), 1)
         self.assertFalse((self.root / ".loop" / "replies" / "lock").exists())
 
+    def unattended(self, *args, code=0):
+        """A run with no number, as the loop's hook does it each time it looks for work. How many agents it started."""
+        before = len(list(self.tmp.glob("*-prompt-*")))
+        (self.root / "loop.json").write_text(json.dumps(self.cfg), encoding="utf-8")
+        with mock.patch.object(replies.Replies.__init__, "__defaults__", (self.root, None)):
+            self.assertEqual(replies.main(["run"] + list(args)), code)
+        return len(list(self.tmp.glob("*-prompt-*"))) - before
+
+    def test_what_it_gave_up_on_is_left_until_something_changes(self):
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+        self.plays("check", "print('VERDICT: FIX')")
+        self.assertEqual(self.unattended("--send"), 4)  # two rounds, two agents each
+        self.assertEqual(self.unattended("--send"), 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(replies.Replies.__init__, "__defaults__", (self.root, None)):
+            replies.main(["list"])
+        self.assertIn("it gave up", out.getvalue())
+        self.pull(threads=[[said(1, "robin", "Should be 2"), said(2, "robin", "I mean x")]])
+        self.assertEqual(self.unattended("--send"), 4)
+        self.assertEqual(self.unattended("--send"), 0)
+        self.plays("check", "print('VERDICT: PASS')")
+        r = self.make()
+        self.assertTrue(r.run(34))  # by name, a person can always ask again
+        self.assertIsNone(r.saved("tried", 34))
+
+    def test_a_budget_stop_is_left_too_and_a_failing_agent_is_tried_again(self):
+        self.cfg["max_issue_cost_usd"] = 1
+        self.plays("build", "print(json.dumps({'type': 'result', 'result': 'x', 'total_cost_usd': 5}))".replace(
+            "json", "__import__('json')"))
+        with mock.patch.object(loop, "reply_and_cost", lambda out: ("x", 5.0)):
+            self.assertEqual(self.unattended("--send"), 1)
+            self.assertEqual(self.unattended("--send"), 0)
+        self.cfg["max_issue_cost_usd"] = 0
+        self.pull(threads=[[said(3, "robin", "Another")]])
+        self.plays("build", "sys.exit(9)")
+        self.assertEqual([self.unattended("--send") for _ in range(5)], [1, 1, 1, 0, 0])  # it may pass, but not for ever
+        self.pull(threads=[[said(4, "robin", "And another")]])
+        self.assertEqual([self.unattended("--send") for _ in range(4)], [1, 1, 1, 0])
+
+    def test_a_commit_that_is_refused_is_not_paid_for_for_ever(self):
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+        self.assertEqual([self.unattended("--send", code=code) for code in (1, 1, 1, 0)], [1, 1, 1, 0])
+
+    def test_what_is_prepared_is_kept_and_not_made_again(self):
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+        self.assertEqual(self.unattended(), 2)
+        self.assertEqual(self.unattended(), 0)
+        self.assertEqual(self.posts(), [])
+        self.assertEqual(self.unattended("--send"), 0)  # it sends that one
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_a_send_that_failed_part_way_is_finished_and_not_made_again(self):
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+        (self.root / "loop.json").write_text(json.dumps(self.cfg), encoding="utf-8")
+        (self.tmp / "post-fails").touch()
+        with mock.patch.object(replies.Replies.__init__, "__defaults__", (self.root, None)):
+            self.assertEqual(replies.main(["run", "--send"]), 1)
+        (self.tmp / "post-fails").unlink()
+        self.assertEqual(self.unattended("--send"), 0)
+        self.assertEqual(len(self.posts()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
