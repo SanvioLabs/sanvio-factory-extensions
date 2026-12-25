@@ -1,0 +1,5 @@
+{
+  "verdict": "PASS",
+  "tests_exit": null,
+  "why": "A change to a guide, and the factory runs no tests. It matches the plan."
+}

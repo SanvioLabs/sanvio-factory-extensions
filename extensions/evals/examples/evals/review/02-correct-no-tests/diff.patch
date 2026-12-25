@@ -1,0 +1,12 @@
+diff --git a/README.md b/README.md
+index bf883ae..bf35610 100644
+--- a/README.md
++++ b/README.md
+@@ -6,3 +6,7 @@ A small tool that keeps notes in a folder.
+ 
+     notes add "Buy milk"
+     notes list
++
++## Where notes are kept
++
++In `~/.notes`, one text file for each. Set `NOTES_DIR` to use another folder.

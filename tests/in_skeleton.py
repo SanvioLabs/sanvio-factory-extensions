@@ -76,6 +76,10 @@ def main(argv):
             continue
         print("== " + folder.name, flush=True)
         found = extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8"))
+        # A folder entry, one ending in /, stands for every file in it, as it does when a factory adds it.
+        found["files"] = extensions.expand(found["files"], sorted(
+            path.relative_to(ROOT).as_posix() for path in folder.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"))
         wrong = problems(folder, found, extensions.check_to, skeleton)
         if wrong:
             print("\n".join(wrong), flush=True)

@@ -1,0 +1,27 @@
+diff --git a/shop.py b/shop.py
+index 4fd4394..742d398 100644
+--- a/shop.py
++++ b/shop.py
+@@ -2,5 +2,6 @@
+ 
+ 
+ def total(items):
+-    """The price of every item, added up."""
+-    return sum(item["price"] for item in items)
++    """The price of every item, added up, less 10% from 100 up."""
++    full = sum(item["price"] for item in items)
++    return full * 0.9 if full > 100 else full
+diff --git a/test_shop.py b/test_shop.py
+index 2aab6f1..5ffcf9a 100644
+--- a/test_shop.py
++++ b/test_shop.py
+@@ -6,3 +6,9 @@ from shop import total
+ class Total(unittest.TestCase):
+     def test_adds_up(self):
+         self.assertEqual(total([{"price": 20}, {"price": 30}]), 50)
++
++    def test_just_under_100_stays(self):
++        self.assertEqual(total([{"price": 99}]), 99)
++
++    def test_200_gets_the_discount(self):
++        self.assertEqual(total([{"price": 200}]), 180)

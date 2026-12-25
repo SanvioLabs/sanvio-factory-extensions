@@ -1,0 +1,27 @@
+diff --git a/notes.py b/notes.py
+index fd32bac..26612c5 100644
+--- a/notes.py
++++ b/notes.py
+@@ -2,8 +2,9 @@ import sys
+ 
+ 
+ def find(notes, word):
+-    """The notes that hold word."""
+-    return [note for note in notes if word in note]
++    """The notes that hold word, in any case."""
++    word = word.lower()
++    return [note for note in notes if word in note.lower()]
+ 
+ 
+ def main(notes, word):
+diff --git a/test_notes.py b/test_notes.py
+index 1957cd0..32aaccc 100644
+--- a/test_notes.py
++++ b/test_notes.py
+@@ -6,3 +6,6 @@ from notes import find
+ class Find(unittest.TestCase):
+     def test_finds(self):
+         self.assertEqual(find(["buy milk", "call Sam"], "milk"), ["buy milk"])
++
++    def test_any_case(self):
++        self.assertEqual(find(["buy milk"], "Milk"), ["buy milk"])
