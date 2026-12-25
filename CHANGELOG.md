@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-24 · review-replies: choose how much it does without you
+
+Five modes, set with `./factory mode review-replies <mode>` in a factory on
+2027.02. `ask`, the default, prepares and waits. `warn` sends the plain ones and
+leaves you the rest, with the reason. `auto` sends everything that passes,
+`report` only lists, and `strict` wants your yes at each step and a second model's
+review. It can now also ask a reviewer what they meant. A hook you added by hand
+does what it did until you set a mode.
+
+**Do:** nothing. To use modes: `./factory update review-replies`.
+
 ## 2026-12-24 · Two hooks you can turn on with one command
 
 `review-replies` and `findings` each offer their hook, so you no longer copy it
@@ -11,6 +22,16 @@ guide still has the entry to add by hand.
 
 **Do:** nothing, if you added the hook by hand. To let the command look after it,
 take yours out of `loop.json` first.
+
+## 2026-12-24 · review-replies stops paying twice for the same comments
+
+With its hook on, `review-replies` started over each time the loop looked for
+work: on comments it had already given up on, and on an answer it had prepared
+and not sent. With the usual settings that was about once a minute, each time
+with new agent sessions. Now a run with no number skips both until someone
+comments or pushes again, and finishes a send that failed part way.
+
+**Do:** nothing, unless you added it from `staging`: then `./factory update review-replies`.
 
 ## 2026-12-24 · evals: does the loop's reviewer still catch bad work?
 

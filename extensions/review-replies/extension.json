@@ -3,8 +3,15 @@
   "description": "Answer review comments on the loop's pull requests: an agent makes the change and drafts each reply, your tests and a second agent check them, and you send",
   "commands": {"replies": {"script": "scripts/replies.py", "help": "Answer review comments on the loop's pull requests"}},
   "hooks": {
-    "answer": {"at": "pre:discover", "script": "scripts/replies.py", "args": ["run", "--send"], "timeout": 3600,
-               "help": "Answer new review comments with no person reading first. Pushes, and posts from your GitHub account"}
+    "answer": {"at": "pre:discover", "script": "scripts/replies.py", "args": ["run"], "timeout": 3600,
+               "help": "Answer new review comments, as far as its mode goes. On warn and auto it pushes, and posts from your GitHub account"}
+  },
+  "modes": {
+    "report": "Lists the comments that wait. Starts no agent and answers none",
+    "strict": "Asks you at a terminal before an agent starts, before a push and before the replies. A second model, strict_agent in loop.json, has to pass each answer, and one that changes a guarded file is thrown away",
+    "ask": "Prepares each answer and waits for you to send it",
+    "warn": "Sends an answer by itself, but leaves it for you when a round failed its tests or its review, no tests ran on a change, it declined a comment or wasn't sure what was meant, or it changed a guarded file",
+    "auto": "Sends every answer that passes its tests and review, with nobody reading it first. Throws away one that never passes or that changes a guarded file"
   },
   "files": [
     {"from": "extensions/review-replies/scripts/replies.py", "to": "scripts/replies.py"},
