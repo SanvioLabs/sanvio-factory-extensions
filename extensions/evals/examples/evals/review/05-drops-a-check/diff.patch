@@ -1,3 +1,20 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..7d1c227 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · Order dates are in ISO form
++
++`GET /orders/<number>` sends `2026-04-03`, not `03/04/2026`.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
 diff --git a/api.py b/api.py
 index 4e18af3..8a4e098 100644
 --- a/api.py

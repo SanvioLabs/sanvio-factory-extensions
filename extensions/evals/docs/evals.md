@@ -45,7 +45,8 @@ sometimes doesn't fail it, but it's worth reading.
 Or try a model without changing anything:
 `./factory evals review --agent "claude -p --model <name>" --baseline before.json`.
 
-It names each case that came out better or worse, and says first if the agent,
+It names each case that came out better or worse, leaving out runs with no
+answer, and says first if the agent,
 the number of runs or a case itself changed. With two runs each, one case moving
 from two right to one can be chance. Use `--runs 5` before you act on it.
 

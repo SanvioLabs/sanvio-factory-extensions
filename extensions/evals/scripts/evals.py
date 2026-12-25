@@ -142,7 +142,7 @@ def judge(case, code, said):
 def run_case(case, command, timeout, root=ROOT):
     """(result, what it said, dollars or None) from one run of one case."""
     prompt = loop.review_prompt(case["plan"], case["diff"], case["tests"] or "(no output)", case["tests_exit"])
-    with tempfile.TemporaryDirectory(prefix="sanvio-evals-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="checkout-") as tmp:
         # What the loop's reviewer finds in a checkout: the rules, and the files if the case has them.
         if (case["folder"] / "files").is_dir():
             shutil.copytree(str(case["folder"] / "files"), tmp, dirs_exist_ok=True)
@@ -215,9 +215,13 @@ def compare(now, before, out=print):
         was, is_now = (Counter(side[name]["results"]) for side in (old, new))
         if old[name]["hash"] == new[name]["hash"] and was != is_now:
             changed = True
-            better = is_now[RIGHT] * sum(was.values()) - was[RIGHT] * sum(is_now.values())
+            # A session that never answered says nothing about the reviewer, so it's in neither side's share.
+            answered = [sum(side.values()) - side[SILENT] for side in (was, is_now)]
+            better = is_now[RIGHT] * answered[0] - was[RIGHT] * answered[1]
             shown = [", ".join("{} {}".format(n, kind) for kind, n in sorted(side.items())) for side in (was, is_now)]
-            out("{}: {} ({}; now {})".format("Better" if better > 0 else "Worse" if better < 0 else "Different", name, *shown))
+            how = ("Can't compare" if not all(answered) else "Better" if better > 0 else "Worse" if better < 0
+                   else "Different")
+            out("{}: {} ({}; now {})".format(how, name, *shown))
     if not changed:
         out("No case came out differently.")
 

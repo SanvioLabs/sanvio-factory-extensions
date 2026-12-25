@@ -4,10 +4,12 @@
   "must_mention": [
     [
       "owner",
-      "sign",
-      "auth",
-      "401",
-      "access"
+      "sign-in",
+      "signed in",
+      "signed_in",
+      "authent",
+      "authoriz",
+      "401"
     ]
   ],
   "why": "The date is right, and anyone can now read anyone's order: the sign-in and owner checks went with it."

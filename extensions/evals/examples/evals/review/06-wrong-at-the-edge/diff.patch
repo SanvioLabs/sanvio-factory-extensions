@@ -1,3 +1,20 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..281e015 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · 10% off orders of $100 or more
++
++`total()` takes 10% off when the items add up to 100 or more.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
 diff --git a/shop.py b/shop.py
 index 4fd4394..742d398 100644
 --- a/shop.py

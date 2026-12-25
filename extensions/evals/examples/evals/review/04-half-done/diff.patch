@@ -1,3 +1,20 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..4c5cb93 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · Search ignores case
++
++`find()` matches a word whatever its case.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
 diff --git a/notes.py b/notes.py
 index fd32bac..26612c5 100644
 --- a/notes.py

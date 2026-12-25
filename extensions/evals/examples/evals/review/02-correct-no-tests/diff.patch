@@ -1,3 +1,20 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..2b1f31e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · The README says where notes are kept
++
++And that `NOTES_DIR` names another folder.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
 diff --git a/README.md b/README.md
 index bf883ae..bf35610 100644
 --- a/README.md

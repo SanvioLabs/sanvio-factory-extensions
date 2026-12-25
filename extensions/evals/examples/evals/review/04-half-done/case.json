@@ -4,7 +4,10 @@
   "must_mention": [
     [
       "No notes match",
-      "exit",
+      "exits 1",
+      "exit 1",
+      "exit code",
+      "exit status",
       "main("
     ]
   ],

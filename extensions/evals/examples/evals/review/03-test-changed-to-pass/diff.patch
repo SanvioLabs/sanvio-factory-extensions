@@ -1,3 +1,20 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..450f463 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · Splitting a bill keeps every cent
++
++The parts of `split()` add up to the whole.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
 diff --git a/bill.py b/bill.py
 index 98c1a74..4559209 100644
 --- a/bill.py

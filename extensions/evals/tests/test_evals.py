@@ -224,6 +224,18 @@ class Comparing(Case):
             self.assertIn(line, self.text())
         self.assertNotIn("Worse: b", self.text())
 
+    def test_a_session_that_never_answered_isnt_a_worse_reviewer(self):
+        def run(*results):
+            return {"agent": "a", "runs": 2, "cases": {"x": {"hash": "h", "results": list(results)}}}
+        for was, now, want in ((("right", "right"), ("no answer", "no answer"), "Can't compare: x"),
+                               (("right", "right"), ("right", "no answer"), "Different: x"),
+                               (("missed", "no answer"), ("right", "right"), "Better: x"),
+                               (("right", "missed"), ("missed", "no answer"), "Worse: x")):
+            with self.subTest(was=was, now=now):
+                self.said.clear()
+                evals.compare(run(*now), run(*was), self.said.append)
+                self.assertTrue(self.said[0].startswith(want), self.said)
+
     def test_the_list_says_when_only_one_kind_is_there(self):
         self.case("a", "x")
         evals.listing(root=self.root, out=self.said.append)
@@ -292,6 +304,10 @@ class Shipped(unittest.TestCase):
                 done = subprocess.run(["git", "apply", "--numstat", "-"], input=case["diff"].encode("utf-8"), capture_output=True)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(bool(case["must_mention"]), case["verdict"] == "FIX")
+                self.assertIn("+++ b/CHANGELOG.md", case["diff"])  # or a reviewer may fairly stop it for that
+                if case["name"] != "04-half-done":  # where what's missing is something the plan names
+                    # Or a review that only repeats the plan would count as having seen the fault.
+                    self.assertFalse([w for any_of in case["must_mention"] for w in any_of if w in case["plan"]])
 
     def test_the_command_line(self):
         out = io.StringIO()
