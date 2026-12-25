@@ -331,18 +331,27 @@ class Replies:
         """Send what's prepared, as far as the mode goes. told: the log has said before that it waits."""
         ready = self.prepared(number)
         look = ready.get("look", ["it was prepared by an older version"]) if self.mode_set else []
-        if self.mode == "auto" and ready.get("guarded"):  # prepared in another mode
+        # Asked again here: it may have been prepared in another mode, by an older version or before "guarded" changed.
+        guarded = self.guarded(self.root, ready["head"], ready["commit"]) if self.mode_set and ready["commit"] else []
+        if guarded and not any(path in one for path in guarded for one in look):
+            look = look + ["it changed {}".format(", ".join(guarded[:5]))]
+        if self.mode == "auto" and guarded:
             tree = Path(ready["tree"])
             if tree.is_dir() and self.git(tree, "rev-parse", "HEAD") == ready["commit"] and not self.git(
                     tree, "status", "--porcelain"):
                 self.put_back(tree, ready["head"])  # else someone has worked there since, and checkout() says so
             self.drop(number)
-            self.give_up(self.read(number), ready["issue"], self.no_guarded(ready["guarded"]))
+            self.give_up(self.read(number), ready["issue"], self.no_guarded(guarded))
         elif self.mode == "warn" and look:
             if not told:
                 self.loop.log("WAIT", "pull request {} is yours to send: {}".format(number, "; ".join(look)), ready["issue"])
         else:
             self.send(number)
+
+    def guarded(self, tree, head, commit):
+        """The guarded files that change between two commits. A renamed file counts under both its names."""
+        paths = self.git(tree, "diff", "--no-renames", "--name-only", "-z", head, commit).split("\0")
+        return modes.guarded([p for p in paths if p], self.loop.cfg) if modes else []
 
     def no_guarded(self, paths):
         return "it changed {}, which {} never sends. Its change was thrown away".format(", ".join(paths[:5]), self.mode)
@@ -447,8 +456,7 @@ class Replies:
                          "-m", "loop: answer the review on #{}".format(pull["number"]))
             elif self.git(tree, "rev-parse", "HEAD") != head:
                 self.git(tree, "reset", "-q", "--hard", head)  # this round undid the last one's change
-            paths = [p for p in self.git(tree, "diff", "--no-renames", "--name-only", "-z", head, "HEAD").split("\0") if p]
-            guarded = modes.guarded(paths, cfg) if modes else []
+            guarded = self.guarded(tree, head, "HEAD")
             if guarded and self.mode_set and self.mode in ("strict", "auto"):
                 return self.give_up(pull, issue, self.no_guarded(guarded))
             answers, wrong = parse_replies(said, [w["id"] for w in waiting])
@@ -488,7 +496,7 @@ class Replies:
                         look.append(what.format("a comment" if count == 1 else "{} comments".format(count)))
                 if guarded:
                     look.append("it changed {}".format(", ".join(guarded[:5])))
-                return {"mode": self.mode, "look": look, "guarded": guarded, "number": pull["number"], "issue": issue, "branch": pull["headRefName"], "head": head,
+                return {"mode": self.mode, "look": look, "number": pull["number"], "issue": issue, "branch": pull["headRefName"], "head": head,
                         "commit": self.git(tree, "rev-parse", "HEAD") if changed else None, "tree": str(tree),
                         "tests": None if tcode is None else "passed", "posted": [],
                         "items": [dict(answers[w["id"]], id=w["id"], where=w["where"], link=w["link"], last=w["last"])

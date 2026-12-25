@@ -436,6 +436,23 @@ class Modes(Case):
         self.go("run")
         self.assertIn("Do you mean the name", self.posts()[0][1])
 
+    def test_an_older_answer_is_checked_for_guarded_files_again(self):
+        kept = self.root / ".loop" / "replies" / "ready-34.json"
+        for n, (mode, build, guarded) in enumerate(((m, b, g) for m in replies.SENDS
+                                                    for b, g in ((BRING, []), ("", ["app*"])))):
+            with self.subTest(mode=mode, guarded=guarded):
+                self.pull(threads=[[said(1, "robin", "Should be 2", updatedAt="2026-12-24T11:00:0{}Z".format(n))]])
+                self.plays("build", build + FIX + answer(("t1", "fixed", "Done.")))
+                self.cfg["guarded"] = []
+                self.go("run", "34", mode="ask")
+                ready = json.loads(kept.read_text(encoding="utf-8"))
+                if build:  # as the version before modes left it
+                    ready = {k: v for k, v in ready.items() if k not in ("look", "mode")}
+                    kept.write_text(json.dumps(ready), encoding="utf-8")
+                self.cfg["guarded"] = guarded
+                self.assertEqual(self.go("run", mode=mode)[0], 0)
+                self.assertFalse(self.left())
+
     def test_strict_takes_a_yes_at_each_step(self):
         for typed, started, pushed, posted in (("n\n", 0, False, 0), ("y\nn\n", 3, False, 0), ("y\nn\n", 3, True, 0),
                                                ("y\n", 3, True, 1)):
