@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · findings: from a scanner's report to a checked fix
+
+A new extension, for technical debt and security findings. It reads your
+scanner's SARIF report, and its `fix-findings` skill confirms what's real and
+drafts a few tickets for the loop. Before a fix's pull request opens, the loop
+can scan again: it goes ahead only if the findings are gone, and silencing the
+scanner doesn't count.
+
+**Do:** `./factory add findings`, then add the check in its guide to `loop.json`.
+
 ## 2026-12-24 · Each extension brings its command to ./factory
 
 In a factory from 2027.01 on, type `./factory voice`, `./factory projects`,
