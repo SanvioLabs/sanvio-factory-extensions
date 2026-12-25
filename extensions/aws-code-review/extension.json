@@ -1,0 +1,34 @@
+{
+  "name": "aws-code-review",
+  "description": "Keep the AWS Security Agent and AWS DevOps Agent on your factory's rules, and have the Security Agent scan each change before its pull request opens",
+  "commands": {"aws-code-review": {"script": "scripts/aws_code_review.py", "help": "Write what AWS's code review agents read, or have one scan a change"}},
+  "hooks": {
+    "check": {"at": "post:validate", "script": "scripts/aws_code_review.py", "args": ["check"], "timeout": 3600, "on_fail": "fix",
+              "needs": {"aws_code_review": "Name the AWS sign-in, bucket and cap for each repo: docs/aws-code-review.md shows how"},
+              "help": "Upload the repo's code and each change to your own AWS account, and have the AWS Security Agent scan it before the pull request opens. AWS may charge for each scan, and max_issue_cost_usd doesn't count it"}
+  },
+  "requires": ["security-review"],
+  "files": [
+    {"from": "extensions/aws-code-review/scripts/aws_code_review.py", "to": "scripts/aws_code_review.py"},
+    {"from": "extensions/aws-code-review/scripts/aws_scan.py", "to": "scripts/aws_scan.py"},
+    {"from": "extensions/aws-code-review/steering/review-rules.json", "to": "steering/review-rules.json"},
+    {"from": "extensions/aws-code-review/docs/aws-code-review.md", "to": "docs/aws-code-review.md"},
+    {"from": "extensions/aws-code-review/examples/ci/aws-review-drift.yml", "to": "examples/ci/aws-review-drift.yml"},
+    {"from": "extensions/aws-code-review/tests/test_aws_code_review.py", "to": "tests/test_aws_code_review.py"},
+    {"from": "extensions/aws-code-review/tests/test_aws_scan.py", "to": "tests/test_aws_scan.py"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`aws_code_review.py`](aws_code_review.py) | Writes what AWS's code review agents read from one set of rules, and runs a scan: `security`, `devops`, `pack`, `except`, `due`, `scan`. From the `aws-code-review` extension; [`docs/aws-code-review.md`](../docs/aws-code-review.md) has how |",
+      "| [`aws_scan.py`](aws_scan.py) | The scan itself, which `aws_code_review.py` runs. From the `aws-code-review` extension |"
+    ],
+    "docs/README.md": [
+      "| [`aws-code-review.md`](aws-code-review.md) | How to keep AWS's code review agents on your rules, and have one scan a change before its pull request opens. From the `aws-code-review` extension |"
+    ]
+  },
+  "loop_keys": ["aws_code_review"],
+  "setup": [
+    "Write what AWS's agents read into a repo: ./factory aws-code-review security --project projects/<name>, and the same with devops (python3 scripts/aws_code_review.py in a factory from before 2027.01)",
+    "To have AWS scan each change before its pull request, set up what docs/aws-code-review.md lists in your AWS account, then run ./factory hooks on aws-code-review. This needs a factory on 2027.02"
+  ]
+}

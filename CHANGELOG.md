@@ -2,6 +2,21 @@
 
 Newest first.
 
+## 2026-12-24 · aws-code-review: AWS's review agents on your rules
+
+A new extension, for teams that use the AWS Security Agent or the AWS DevOps Agent.
+It writes the files those agents read from one set of rules, can check in CI that they
+still match, and keeps the findings your team has accepted, each with a reason and a
+date to look again. None of that calls AWS.
+
+If you turn its hook on, the Security Agent also scans each change before its pull
+request opens, and serious findings go back to the builder. That uploads your code to
+your own AWS account, and AWS may charge for it. It needs a factory on 2027.02, and
+hasn't run against a real account yet.
+
+**Do:** nothing. To try it: `./factory add security-review`, merge that, then
+`./factory add aws-code-review`.
+
 ## 2026-12-24 · aws-well-architected-review: how sound is your system on AWS?
 
 A new extension. Ask your agent for a "Well-Architected review" and it goes through
