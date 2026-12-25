@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-24 · aws-well-architected-review: how sound is your system on AWS?
+
+A new extension. Ask your agent for a "Well-Architected review" and it goes through
+AWS's 50 questions with you: it reads the infrastructure code, asks what code can't
+show, and writes a report where every answer has a source and every unknown is
+listed. It ends in up to five draft tickets. It needs no AWS account. If your
+support plan includes AWS's own automated review, it can add that too. That part
+hasn't run against a real account yet.
+
+**Do:** nothing. To try it: `./factory add aws-well-architected-review`.
+
 ## 2026-12-24 · security-review: read each change as an attacker would
 
 A new extension. Once a change passes its tests and the loop's own review, a
