@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-25 · open-factory: your factory in the open format
+
+A new extension. `./factory open-factory export <folder>` writes your factory out in
+the Open Factory Spec's format, 0.2.0: its workers, stages, skills and settings.
+`EXPORT-REPORT.md` says what another tool won't do the same way, such as running
+your tests itself. Nothing in your factory changes.
+
+**Do:** `./factory add open-factory`, if another tool should read your factory.
+
 ## 2026-12-24 · A 2026.12 factory still finds projects
 
 It moved into `extensions/`, and a factory on 2026.12 looks for it where it was. A
