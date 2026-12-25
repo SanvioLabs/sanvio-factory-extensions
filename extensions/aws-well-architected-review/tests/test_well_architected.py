@@ -116,13 +116,25 @@ class TheRecord(Case):
     def test_start_lists_what_the_code_declares_and_opens_no_secrets(self):
         self.commit(**{"terraform.tfstate": 'resource "aws_secret" "x"\n', "prod.tfvars": 'resource "aws_secret" "x"\n',
                        "stack.yaml": "Resources:\n  B:\n    Type: AWS::S3::Bucket\n", "values.yaml": "a: 1\n",
-                       "cdk/cdk.json": "{}", "cdk/lib/stack.ts": "new Bucket()\n"})
+                       "cdk.json": "{}", "lib/stack.ts": "import { Bucket } from 'aws-cdk-lib/aws-s3'\n",
+                       "src/app.ts": "the app itself\n", "infra.py": "from aws_cdk import Stack\n", "package.json": "{}"})
         self.start()
         facts = self.file("facts.md")
         for part in ("| aws_db_instance | 1 | `infra/db.tf:1` |", "| AWS::S3::Bucket | 1 | `stack.yaml:3` |", "AWS CDK"):
             self.assertIn(part, facts)
         self.assertNotIn("aws_secret", facts)
-        self.assertEqual(sorted(wa.infrastructure(self.repo)[0]), ["cdk/cdk.json", "cdk/lib/stack.ts", "infra/db.tf", "stack.yaml"])
+        self.assertEqual(sorted(wa.infrastructure(self.repo)[0]), ["cdk.json", "infra.py", "infra/db.tf", "lib/stack.ts", "stack.yaml"])
+
+    def test_what_looks_like_a_secret_and_what_only_names_one(self):
+        for line in ("AKIA" + "Q" * 16, "-----BEGIN RSA " + "PRIVATE KEY-----", 'token = "ghp_' + "a" * 36 + '"',
+                     'password = "hunter2hunter2"', '"MasterUserPassword": "hunter2hunter2"', "api_key: 'abcdefgh1234'",
+                     "MasterUserPassword: hunter2hunter2"):
+            self.assertTrue(wa.holds_secret(line, "a.yaml"), line)
+        for line in ("password = var.db_password", 'password = "${random_password.db.result}"', "MasterUserPassword: !Ref DbPassword",
+                     'secret_name = "prod/database"', 'password: "{{resolve:secretsmanager:db}}"', "password: props.password",
+                     'secret = "arn:aws:secretsmanager:us-east-1:1:secret:x"', "manage_master_user_password = true"):
+            self.assertFalse(wa.holds_secret(line, "a.tf"), line)
+        self.assertFalse(wa.holds_secret("MasterUserPassword: !Ref DbPassword", "a.yaml"))
 
     def test_an_answer_needs_a_source_that_is_there(self):
         self.start("--pillars", "security")
@@ -247,6 +259,12 @@ class AwsReview(Case):
             self.assertIn(part, said)
         self.assertNotIn("README", said)
         self.assertEqual([call[8] for call in self.calls()], ["get-agent-profile"])
+
+    def test_a_long_list_is_saved_whole_for_the_person_to_read(self):
+        self.commit(**{"infra/f{:02d}.tf".format(n): DB for n in range(20)})
+        said = self.aws()[1]
+        self.assertIn("and 6 more. The whole list: ", said)
+        self.assertEqual(len(self.file("upload.txt").splitlines()), 21)
 
     def test_a_whole_run_uploads_only_infrastructure_and_cleans_up(self):
         self.commit(**{"terraform.tfstate": "{}", "app.py": "x = 1\n"})

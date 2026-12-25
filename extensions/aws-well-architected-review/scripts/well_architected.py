@@ -115,14 +115,24 @@ SKIP_DIRS = {".git", "node_modules", "vendor", ".terraform", "cdk.out", ".venv",
 SECRET_FILE = re.compile(r"(^|/)(.*\.tfstate(\..*)?|.*\.tfvars(\.json)?|\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_rsa.*|"
                          r"credentials|cdk\.context\.json)$", re.I)
 SECRET_TEXT = re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|"
-                         r"aws_secret_access_key\s*[=:]\s*[\"']?[A-Za-z0-9/+]{40}", re.I)
+                         r"\b(gh[pousr]_[A-Za-z0-9]{36}|github_pat_\w{40}|xox[abprs]-[\w-]{10}|[sr]k_live_\w{16}|AIza[\w-]{35})")
+# A password, secret or key written out: quoted, or bare in YAML. A name for one, a reference or an ARN isn't.
+SECRET_KEY = r"(?:password|passwd|secret|secret_?access_?key|api_?key|auth_?token|private_?key)[\"']?\s*"
+SECRET_QUOTED = re.compile(SECRET_KEY + r"[=:]\s*[\"'](?!arn:|\{\{|/)([^\"'$\s]{8,})[\"']", re.I)
+SECRET_YAML = re.compile(SECRET_KEY + r":\s+(?!arn:|\{\{|/)([^\"'$\s!{}\[\]&*#]{8,})\s*(#.*)?$", re.I)
 TF_RESOURCE = re.compile(r'^\s*resource\s+"(aws_\w+)"')
 CF_RESOURCE = re.compile(r"""["']?Type["']?\s*:\s*["']?(AWS::[A-Za-z0-9]+::[A-Za-z0-9:]+)""")
 CDK_CODE = {".ts", ".js", ".py", ".java", ".cs", ".go"}
+CDK_IMPORT = re.compile(r"aws-cdk-lib|@aws-cdk/|\baws_cdk\b|software\.amazon\.awscdk|\bAmazon\.CDK\b|github\.com/aws/aws-cdk-go")
 
 
 class Refused(Exception):
     """It can't be done. The message is one line."""
+
+
+def holds_secret(line, name=""):
+    return bool(SECRET_TEXT.search(line) or SECRET_QUOTED.search(line)
+                or name.lower().endswith((".yaml", ".yml")) and SECRET_YAML.search(line))
 
 
 def link(question):
@@ -160,11 +170,10 @@ def text_of(path):
 def infrastructure(root):
     """({file: text} of its infrastructure code, {kind of resource: [(file, line)]}, the tools it's written with)."""
     names, found, kinds, tools = files_in(root), {}, {}, set()
-    cdk = [n[:-len("cdk.json")] for n in names if n == "cdk.json" or n.endswith("/cdk.json")]
+    cdk = any(Path(name).name == "cdk.json" for name in names)
     for name in names:
         end = Path(name).suffix.lower()
-        in_cdk = any(name.startswith(top) for top in cdk)
-        if not (end in (".tf", ".yaml", ".yml", ".json", ".template") or in_cdk and end in CDK_CODE):
+        if not (end in (".tf", ".yaml", ".yml", ".json", ".template") or cdk and end in CDK_CODE):
             continue
         text = text_of(Path(root) / name)
         if text is None:
@@ -173,8 +182,10 @@ def infrastructure(root):
         places = [(match.group(1), n) for n, line in enumerate(text.split("\n"), 1) for match in [pattern.search(line)] if match]
         if end == ".tf" or name.lower().endswith(".tf.json"):
             tool = "Terraform"
-        elif in_cdk and (end in CDK_CODE or Path(name).name in ("cdk.json", "package.json", "tsconfig.json")):
-            tool = "AWS CDK"
+        elif Path(name).name == "cdk.json" or end in CDK_CODE and CDK_IMPORT.search(text):
+            tool = "AWS CDK"  # only code that uses the CDK: with cdk.json at the root, the rest is the app itself
+        elif end in CDK_CODE:
+            continue
         elif places or "AWSTemplateFormatVersion" in text:
             tool = "CloudFormation"
         else:
@@ -321,7 +332,7 @@ def answer(review, question, result, risk=None, at=(), person=None, note="", pra
     why = answer_problem(review, question, found)
     if why:
         raise Refused("{} {}".format(question, why))
-    if SECRET_TEXT.search(json.dumps(found)):
+    if any(holds_secret(str(value)) for value in (found["note"], person or "")):
         raise Refused("that holds something that looks like a secret. Say where it is and what kind, never its value")
     review.data["answers"][question] = found
     review.save()
@@ -485,7 +496,7 @@ def check(review):
     for name, text in [("summary.md", summary)] + [(name, text) for name, text, _ in drafted]:
         bare = re.sub(r"`[^`\n]*`|<!--.*?-->", "", text, flags=re.S)
         out += ["{}: a placeholder is left in: {}".format(name, match.group(0)) for match in PLACEHOLDER.finditer(bare)]
-        if SECRET_TEXT.search(text):
+        if any(holds_secret(line) for line in text.split("\n")):
             out.append("{}: it holds something that looks like a secret".format(name))
     if not out and review.read("report.md") != compose(review):
         out.append("report.md {}: run {} report {}".format(
@@ -547,7 +558,7 @@ def pack(root, where):
         raise Refused("there's no Terraform, CloudFormation or CDK code in it for AWS to read")
     for name, text in files.items():
         for n, line in enumerate(text.split("\n"), 1):
-            if SECRET_TEXT.search(line):
+            if holds_secret(line, name):
                 raise Refused("{}:{} looks like a secret, so nothing was uploaded. Take it out, and replace the secret".format(name, n))
     with zipfile.ZipFile(str(where), "w", zipfile.ZIP_DEFLATED) as archive:
         for name in files:
@@ -594,12 +605,14 @@ def aws_start(review, settings, pillars, yes):
     with tempfile.TemporaryDirectory(prefix="sanvio-wa-") as tmp:
         archive = Path(tmp) / "infrastructure.zip"
         names = pack(root, archive)
+        review.write("upload.txt", "\n".join(names) + "\n")
         ask = ("This uploads {} committed file{} of infrastructure code from {} to s3://{} in account {}, and starts AWS's "
                "review of {}.\n  {}{}\nAWS may process it outside {}, keeps its recommendations in your account, and gives no "
                "price on the pages we read. The upload is deleted when the review is over.").format(
                    len(names), "" if len(names) == 1 else "s", review.data["project"], settings["bucket"], settings["account"],
                    ", ".join(PILLARS[p][1].lower() for p in pillars), "\n  ".join(names[:15]),
-                   "\n  and {} more".format(len(names) - 15) if len(names) > 15 else "", settings["region"])
+                   "\n  and {} more. The whole list: {}".format(len(names) - 15, review.dir / "upload.txt") if len(names) > 15
+                   else "", settings["region"])
         if yes:
             print(ask)
         elif not said_yes(ask):

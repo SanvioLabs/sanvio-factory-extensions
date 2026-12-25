@@ -27,6 +27,7 @@ Everything is in `.sanvio/well-architected/<name>/`, which git ignores:
 | `summary.md` | The three sentences at the top of the report |
 | `review.json` | The answers. The report is written from this |
 | `facts.md` | What the code declares, and where |
+| `upload.txt` | If you ran AWS's own review, every file it was sent |
 
 The report lists your weak points, so it stays on your machine until you move it.
 
@@ -82,9 +83,11 @@ knows. No key or password goes in this file. Then:
 
 It shows the files it would upload and where, and waits for a yes. It uploads only
 committed infrastructure code, and only to a bucket the same AWS account owns. It
-leaves out Terraform state, variable files and `.env` files, and refuses if
-anything in the rest looks like a secret. It deletes the upload when the review is
-over. If you stop waiting, run the same command later to collect the result.
+leaves out Terraform state, variable files and `.env` files. It refuses if a line in
+the rest looks like an AWS, GitHub, Slack, Stripe or Google key, a private key, or a
+password, secret or API key written out. That catches the common ones and not every
+one, so read the list before you say yes. From a CDK app it takes `cdk.json` and the
+code that imports the CDK. It deletes the upload when the review is over. If you stop waiting, run the same command later to collect the result.
 
 The sign-in needs `s3:PutObject` and `s3:DeleteObject` on
 `<bucket>/sanvio-well-architected/*` (and `s3:DeleteObjectVersion` if the bucket
