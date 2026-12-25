@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · review-replies stops paying twice for the same comments
+
+With its hook on, `review-replies` started over each time the loop looked for
+work: on comments it had already given up on, and on an answer it had prepared
+and not sent. With the usual settings that was about once a minute, each time
+with new agent sessions. Now a run with no number skips both until someone
+comments or pushes again, and finishes a send that failed part way.
+
+**Do:** nothing, unless you added it from `staging`: then `./factory update review-replies`.
+
 ## 2026-12-24 · evals: does the loop's reviewer still catch bad work?
 
 A new extension. `./factory evals review` runs your loop's reviewer on seven

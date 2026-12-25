@@ -62,6 +62,10 @@ whenever the loop looks for work, add a hook to `loop.json`:
 Try it by hand for a while before you do. The tests and the second agent still
 check every answer, and a person still merges.
 
+Run this way, it answers what's new. Comments it gave up on, because no answer
+passed or the budget ran out, are left until someone comments or pushes again.
+`list` says which. `./factory replies run 34` tries those again at any time.
+
 ## Good to know
 
 - Everything the loop uses, it uses: `agent`, `reader_agent`, `test_command`,
