@@ -43,8 +43,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SanvioLabs/sanvio-factory-skeleton
-          ref: c17542fee025dceaf1b46d844b7b475920790ede
+          ref: 6fa78216a7668f483bdf7714b175601551e6ec4a
           path: skeleton
+          persist-credentials: false
+      # And the oldest release they still work in, which has no ./factory: 2026.12.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SanvioLabs/sanvio-factory-skeleton
+          ref: 75788e594edcd694f5ace06b8b5c94ff2904d50f
+          path: skeleton-2026.12
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -56,3 +63,6 @@ jobs:
       - name: each extension, checked and tested inside the skeleton
         shell: bash
         run: python tests/in_skeleton.py skeleton
+      - name: and inside the 2026.12 skeleton
+        shell: bash
+        run: python tests/in_skeleton.py skeleton-2026.12

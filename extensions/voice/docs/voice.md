@@ -4,9 +4,16 @@ The `voice` extension gives your factory a voice. It opens a page on your own
 machine that listens, answers out loud, and speaks up when an issue ends.
 
 ```bash
-python3 scripts/voice.py                                # opens the page
-python3 scripts/voice.py --ask "why is issue 12 blocked"   # one answer as text, no page
+./factory voice                                # opens the page
+./factory voice --ask "why is issue 12 blocked"   # one answer as text, no page
 ```
+
+In a factory from before 2027.01, type `python3 scripts/voice.py` in place of
+`./factory voice`.
+
+In PowerShell, a link or text holding `&`, `|`, `^`, `%` or a double quote
+doesn't get through `./factory` whole. Give it to the script instead:
+`py -3 scripts\voice.py --ask 'your text'`.
 
 Use Edge or Chrome, and allow the microphone when the page asks. You talk to
 Newton, a cartoon mad scientist drawn by the page itself. Click him or press

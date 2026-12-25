@@ -18,9 +18,12 @@ tickets for you to choose from.
 Or run only the scan:
 
 ```bash
-python3 scripts/pqc.py scan projects/app
-python3 scripts/pqc.py scan projects/app --profile cnsa2
+./factory pqc scan projects/app
+./factory pqc scan projects/app --profile cnsa2
 ```
+
+In a factory from before 2027.01, type `python3 scripts/pqc.py` in place of
+`./factory pqc`.
 
 It writes three files to `.sanvio/pqc/app/`, which git ignores:
 
@@ -47,8 +50,8 @@ or larger.
 ## Stop new weak cryptography
 
 ```bash
-python3 scripts/pqc.py baseline projects/app   # accept what's there today
-python3 scripts/pqc.py gate projects/app       # exit 1 on anything new
+./factory pqc baseline projects/app   # accept what's there today
+./factory pqc gate projects/app       # exit 1 on anything new
 ```
 
 Commit the `pqc-baseline.json` it writes in that repo, then run the gate in

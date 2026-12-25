@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Keep a discovery session honest: its answers, its sources, and a check that the report cites them.
 
-    python3 scripts/discovery.py start acme                 # a new session, or where an old one left off
-    python3 scripts/discovery.py repo acme projects/app     # read a repo and add it as a source, S1
-    python3 scripts/discovery.py page acme "Release guide, https://wiki.example/release"   # add a wiki page, S2
-    python3 scripts/discovery.py status acme                # what's answered, what's read, what to ask next
-    python3 scripts/discovery.py check acme                 # exit 1 until the report and tickets hold up
+    ./factory discovery start acme                 # a new session, or where an old one left off
+    ./factory discovery repo acme projects/app     # read a repo and add it as a source, S1
+    ./factory discovery page acme "Release guide, https://wiki.example/release"   # add a wiki page, S2
+    ./factory discovery status acme                # what's answered, what's read, what to ask next
+    ./factory discovery check acme                 # exit 1 until the report and tickets hold up
 
 The discovery skill (skills/discovery/SKILL.md) runs the conversation and writes the report; this keeps the record.
 A session is a folder, .sanvio/discovery/<name>/, which git ignores: answers.md, sources.json, a facts file for each
@@ -25,6 +25,8 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# What a person types to run this. A factory from before 2027.01 has no ./factory.
+TYPED = "./factory discovery" if (ROOT / "factory").is_file() else "python3 scripts/discovery.py"
 SESSIONS = ROOT / ".sanvio" / "discovery"
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MAX_BYTES = 1_000_000
@@ -77,7 +79,7 @@ class Session:
             raise Refused("{!r} isn't a session name: use lowercase letters, digits and dashes".format(name))
         self.name, self.dir = name, SESSIONS / name
         if must_exist and not (self.dir / "answers.md").exists():
-            raise Refused("there's no session called {}. Start it: scripts/discovery.py start {}".format(name, name))
+            raise Refused("there's no session called {}. Start it: {} start {}".format(name, TYPED, name))
 
     def read(self, name):
         try:
@@ -143,13 +145,13 @@ def status(session):
         out.append("  Not saved yet: whether the AI model may read their material. Ask, then write the answer in answers.md "
                    "under \"## {}\"".format(ALLOWED))
     if not sources:
-        out.append("  Nothing read yet. Add a repo: scripts/discovery.py repo {} <folder>".format(session.name))
+        out.append("  Nothing read yet. Add a repo: {} repo {} <folder>".format(TYPED, session.name))
     if left:
         out.append("Ask next: Q{}. {}".format(left[0], QUESTIONS[left[0] - 1]))
     elif session.read("report.md") is None:
         out.append("Every question is answered. Next: the report.")
     else:
-        out.append("The report is drafted. Next: scripts/discovery.py check {}".format(session.name))
+        out.append("The report is drafted. Next: {} check {}".format(TYPED, session.name))
     return "\n".join(out)
 
 

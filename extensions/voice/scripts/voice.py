@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Talk to the factory: a page on this machine that listens, answers out loud and drives the loop.
 
-    python3 scripts/voice.py              # serve it and open the browser
-    python3 scripts/voice.py --no-open    # serve it and print the address
-    python3 scripts/voice.py --ask "what's the loop doing"    # one question, answered here as text
+    ./factory voice              # serve it and open the browser
+    ./factory voice --no-open    # serve it and print the address
+    ./factory voice --ask "what's the loop doing"    # one question, answered here as text
 
 What it does with what it hears:
 
@@ -51,6 +51,11 @@ CONFIRM_SECONDS = 60  # how long a "shall I?" waits for its yes
 REMEMBER = 6  # exchanges an open question is given, so "and why?" makes sense
 SAY_CAP = 2000  # characters of speech one request may hold
 DRY_RUN_SECONDS = 90
+
+
+def typed(command, script):
+    """What a person types for command. A factory from before 2027.01 has no ./factory, so there it's the script."""
+    return "./factory " + command if (ROOT / "factory").is_file() else "python3 scripts/" + script
 
 NUMBERS = {word: n for n, word in enumerate(
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
@@ -187,7 +192,7 @@ class Factory:
         if why:
             return None, None, "The loop can't look for work: " + sentence(why[-1][:300])
         if done.returncode:
-            return None, None, "The loop can't start. Run scripts/check_setup.py to see why."
+            return None, None, "The loop can't start. Run {} to see why.".format(typed("check", "check_setup.py"))
         return None, None, ("Issue {} isn't ready. It needs the ready label, no block, and nobody else on it.".format(number)
                             if number else "Nothing is ready for the loop.")
 
@@ -199,7 +204,7 @@ class Factory:
                 proc = subprocess.Popen(self.command("run", *args), cwd=str(self.root), stdin=subprocess.DEVNULL,
                                         stdout=out, stderr=subprocess.STDOUT, **quiet())
             except OSError:
-                return "I couldn't start scripts/loop.py."
+                return "I couldn't start the loop."
         try:
             code = proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -307,7 +312,7 @@ class Voice:
             return "The loop isn't running."
         now = self.now()
         if not self.factory.stop():
-            return "I couldn't ask the loop to stop. Run scripts/loop.py stop in a terminal."
+            return "I couldn't ask the loop to stop. Run {} in a terminal.".format(typed("stop", "loop.py stop"))
         return "Stopping at the next step. {} It keeps its label, so the next run would take it again.".format(now) \
             if self.working() else "Stopping at the next step."
 

@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-24 · Each extension brings its command to ./factory
+
+In a factory from 2027.01 on, type `./factory voice`, `./factory projects`,
+`./factory replies`, `./factory discovery` or `./factory pqc`. The scripts keep
+their paths, and an older factory goes on naming them.
+
+**Do:** once your factory has `./factory`, run `./factory update <name>` for each
+extension you added before.
+
 ## 2026-12-24 · Each extension has its own folder under `extensions/`
 
 An extension's scripts, skills, docs and tests now sit together in

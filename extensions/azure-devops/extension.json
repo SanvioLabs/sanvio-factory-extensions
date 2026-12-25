@@ -19,6 +19,6 @@
     "Install the Azure CLI and run az login as the identity the loop works as, with your organisation's own sign-in",
     "In loop.json, set \"tracker\" and \"code_host\" to \"azure-devops\" (either can stay \"github\"), and \"azure_devops\" if the origin isn't Azure Repos: docs/azure-devops.md has the shapes",
     "Give that identity Contribute, Create branch and Contribute to pull requests on the repository, and Edit work items in this node on the work items' area",
-    "Run python3 scripts/check_setup.py: it checks az is installed and reads the base branch's policies"
+    "Run ./factory check (python3 scripts/check_setup.py in a factory from before 2027.01): it checks az is installed and reads the base branch's policies"
   ]
 }

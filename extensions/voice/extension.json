@@ -1,6 +1,7 @@
 {
   "name": "voice",
   "description": "Talk to the factory: a local page that listens, answers out loud, says when an issue ends, and starts or stops the loop",
+  "commands": {"voice": {"script": "scripts/voice.py", "help": "Talk to the factory"}},
   "files": [
     {"from": "extensions/voice/scripts/voice.py", "to": "scripts/voice.py"},
     {"from": "extensions/voice/scripts/voice.html", "to": "scripts/voice.html"},
@@ -17,7 +18,7 @@
   },
   "loop_keys": ["voice"],
   "setup": [
-    "Run python3 scripts/voice.py, then allow the microphone in the page it opens, in Edge or Chrome",
+    "Run ./factory voice (python3 scripts/voice.py in a factory from before 2027.01), then allow the microphone in the page it opens, in Edge or Chrome",
     "Read docs/voice.md on where the audio goes before using it for anything confidential"
   ]
 }

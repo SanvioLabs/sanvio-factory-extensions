@@ -94,7 +94,8 @@ goes for a custom field holding hidden text.
 
 ## Protection
 
-`python3 scripts/check_setup.py` reads the base branch's policies. Any
+`./factory check` (`python3 scripts/check_setup.py` in a factory from before
+2027.01) reads the base branch's policies. Any
 required policy means changes reach the branch through a pull request, and
 each required build validation counts as a check. To pass, protect the base
 branch with a required build validation, under Project settings >

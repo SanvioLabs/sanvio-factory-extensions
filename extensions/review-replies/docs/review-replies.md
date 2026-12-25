@@ -5,11 +5,14 @@ The loop opens a pull request, you comment on it, and then what? With the
 for, or says why not, and replies to each comment.
 
 ```bash
-python3 scripts/replies.py list      # what's waiting
-python3 scripts/replies.py run 34    # prepare an answer to pull request 34
-python3 scripts/replies.py show 34   # read the change and every reply
-python3 scripts/replies.py send 34   # push it and post the replies
+./factory replies list      # what's waiting
+./factory replies run 34    # prepare an answer to pull request 34
+./factory replies show 34   # read the change and every reply
+./factory replies send 34   # push it and post the replies
 ```
+
+In a factory from before 2027.01, type `python3 scripts/replies.py` in place of
+`./factory replies`.
 
 Until you `send`, nothing leaves your machine. Or ask your agent to "answer the
 review on 34", and it runs these and asks you before it sends.

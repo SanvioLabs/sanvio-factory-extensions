@@ -1,6 +1,7 @@
 {
   "name": "projects",
   "description": "Run the loop on each code repo cloned under projects/, with the factory's rules in every prompt and each project's state kept in the factory",
+  "commands": {"projects": {"script": "scripts/projects.py", "help": "Run the loop on a code repo cloned under projects/"}},
   "files": [
     {"from": "extensions/projects/scripts/projects.py", "to": "scripts/projects.py"},
     {"from": "extensions/projects/tests/test_projects.py", "to": "tests/test_projects.py"},

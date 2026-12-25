@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Find the cryptography in a repo and say what a quantum computer would break.
 
-    python3 scripts/pqc.py scan projects/app                  # writes a report, an inventory and the findings
-    python3 scripts/pqc.py scan projects/app --profile cnsa2  # against NSA's CNSA 2.0 instead of NIST
-    python3 scripts/pqc.py baseline projects/app              # accept what's there today
-    python3 scripts/pqc.py gate projects/app                  # exit 1 on anything weak that's new since then
+    ./factory pqc scan projects/app                  # writes a report, an inventory and the findings
+    ./factory pqc scan projects/app --profile cnsa2  # against NSA's CNSA 2.0 instead of NIST
+    ./factory pqc baseline projects/app              # accept what's there today
+    ./factory pqc gate projects/app                  # exit 1 on anything weak that's new since then
 
 It reads files as text and matches patterns: it runs nothing it scans, opens no connection, and never prints a line
 it matched, only the file, the line number and what was found. A pattern can be wrong both ways, so a finding is a
@@ -30,6 +30,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# What a person types to run this. A factory from before 2027.01 has no ./factory.
+TYPED = "./factory pqc" if (ROOT / "factory").is_file() else "python3 scripts/pqc.py"
 BASELINE = "pqc-baseline.json"
 MAX_BYTES = 1_000_000
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "target", ".venv", "venv", "__pycache__", ".tox",
@@ -488,9 +490,9 @@ def read_baseline(path):
             raise ValueError
         return profile, accepted
     except FileNotFoundError:
-        raise Unusable("{} isn't there. Make it first: scripts/pqc.py baseline <folder>".format(path.name))
+        raise Unusable("{} isn't there. Make it first: {} baseline <folder>".format(path.name, TYPED))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise Unusable("{} can't be read. Make it again: scripts/pqc.py baseline <folder>".format(path.name))
+        raise Unusable("{} can't be read. Make it again: {} baseline <folder>".format(path.name, TYPED))
 
 
 def gate(root):
