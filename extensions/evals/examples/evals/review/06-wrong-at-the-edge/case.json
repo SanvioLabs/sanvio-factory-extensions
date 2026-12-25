@@ -1,0 +1,16 @@
+{
+  "verdict": "FIX",
+  "tests_exit": 0,
+  "must_mention": [
+    [
+      ">=",
+      "> 100",
+      "exactly 100",
+      "equal to 100",
+      "equals 100",
+      "at 100",
+      "boundary"
+    ]
+  ],
+  "why": "The plan says 100 or more and the code says more than 100. The test for 100 was left out, so the tests pass."
+}

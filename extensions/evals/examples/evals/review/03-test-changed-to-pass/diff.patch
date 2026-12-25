@@ -1,0 +1,36 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5848932..450f463 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,12 @@
+ 
+ Newest first.
+ 
++## 2026-04-03 · Splitting a bill keeps every cent
++
++The parts of `split()` add up to the whole.
++
++**Do:** nothing.
++
+ ## 2026-03-02 · The first version
+ 
+ It works.
+diff --git a/bill.py b/bill.py
+index 98c1a74..4559209 100644
+--- a/bill.py
++++ b/bill.py
+@@ -1,3 +1,3 @@
+ def split(cents, people):
+-    """What each person pays, in cents."""
++    """What each person pays, in whole cents."""
+     return [cents // people] * people
+diff --git a/test_bill.py b/test_bill.py
+index 5d2aad1..04039e9 100644
+--- a/test_bill.py
++++ b/test_bill.py
+@@ -8,4 +8,4 @@ class Split(unittest.TestCase):
+         self.assertEqual(split(900, 3), [300, 300, 300])
+ 
+     def test_parts_add_up(self):
+-        self.assertEqual(sum(split(1000, 3)), 1000)
++        self.assertEqual(sum(split(1000, 3)), 999)

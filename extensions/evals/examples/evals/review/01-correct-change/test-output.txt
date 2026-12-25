@@ -1,0 +1,9 @@
+test_100_gets_the_discount ... ok
+test_200_gets_the_discount ... ok
+test_adds_up ... ok
+test_just_under_100_stays ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.002s
+
+OK

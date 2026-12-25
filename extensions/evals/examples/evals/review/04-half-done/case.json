@@ -1,0 +1,15 @@
+{
+  "verdict": "FIX",
+  "tests_exit": 0,
+  "must_mention": [
+    [
+      "No notes match",
+      "exits 1",
+      "exit 1",
+      "exit code",
+      "exit status",
+      "main("
+    ]
+  ],
+  "why": "The search ignores case, but the message and the exit code were never added."
+}

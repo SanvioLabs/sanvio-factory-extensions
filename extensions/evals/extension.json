@@ -1,0 +1,22 @@
+{
+  "name": "evals",
+  "description": "Test the loop's reviewer on changes whose right answer is known, and compare two models or before and after a change",
+  "commands": {"evals": {"script": "scripts/evals.py", "help": "Test whether the loop's reviewer still catches bad work"}},
+  "files": [
+    {"from": "extensions/evals/scripts/evals.py", "to": "scripts/evals.py"},
+    {"from": "extensions/evals/docs/evals.md", "to": "docs/evals.md"},
+    {"from": "extensions/evals/examples/evals/review/", "to": "examples/evals/review/"},
+    {"from": "extensions/evals/tests/test_evals.py", "to": "tests/test_evals.py"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`evals.py`](evals.py) | Tests the loop's reviewer on changes whose right answer is known: `list`, `review`, `keep`. From the `evals` extension; [`docs/evals.md`](../docs/evals.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`evals.md`](evals.md) | How to tell whether the loop's reviewer still catches bad work, compare two models, and add your own cases. From the `evals` extension |"
+    ]
+  },
+  "setup": [
+    "See the cases with ./factory evals list, then run ./factory evals review (python3 scripts/evals.py in a factory from before 2027.01). It says how many agent sessions it will start and waits for a yes"
+  ]
+}

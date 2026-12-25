@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-24 · evals: does the loop's reviewer still catch bad work?
+
+A new extension. `./factory evals review` runs your loop's reviewer on seven
+made-up changes whose right answer is known, and counts the bad work it missed
+apart from the good work it stopped. Save a run and compare the next with it
+to try another model or a new rule. `./factory evals keep` turns a review that
+went wrong into a case of your own. It asks before it starts any session.
+
+**Do:** `./factory add evals`, then `./factory evals list`.
+
 ## 2026-12-24 · findings: from a scanner's report to a checked fix
 
 A new extension, for technical debt and security findings. It reads your

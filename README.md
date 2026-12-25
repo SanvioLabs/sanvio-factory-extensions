@@ -13,6 +13,7 @@ factory turns on with a pull request and can take out the same way.
 | [`voice`](extensions/voice/) | Lets you talk to your factory: a page on your own machine that listens, answers out loud, and starts the loop when you say yes. [Its guide](extensions/voice/docs/voice.md) has how |
 | [`discovery`](extensions/discovery/) | Shows a team where the factory could help: reads a repo and wiki pages, asks ten questions, and writes a report with a source for every claim and draft tickets. Run it alone or with someone leading. [Its guide](extensions/discovery/docs/discovery.md) has how |
 | [`pqc`](extensions/pqc/) | Reviews a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography. [Its guide](extensions/pqc/docs/pqc.md) has how |
+| [`evals`](extensions/evals/) | Tests your loop's reviewer: hands it changes whose right answer is known and says which it got wrong, so you can compare two models or check an edit to your rules. [Its guide](extensions/evals/docs/evals.md) has how |
 | [`findings`](extensions/findings/) | Works down a scanner's report, for technical debt or security: picks what's real, drafts a few tickets for the loop, and scans again before a fix's pull request opens. [Its guide](extensions/findings/docs/findings.md) has how |
 | [`projects`](extensions/projects/) | Lets your factory's loop work issues in your other code repos, not only its own: clone a repo into the factory's `projects/` folder and the loop takes its issues, with your factory's rules in every prompt. [Its guide](extensions/projects/docs/projects.md) has how |
 | [`review-replies`](extensions/review-replies/) | Answers review comments on the loop's pull requests: makes the change, drafts each reply, checks both, and sends when you say so. [Its guide](extensions/review-replies/docs/review-replies.md) has how |
@@ -44,8 +45,8 @@ skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 ## What an extension's folder holds
 
 An `extension.json`, which lists every file and where it goes, and the files
-themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`
-and `tests/`. Nothing about an extension lives outside its folder. Its `commands`
+themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
+`examples/` and `tests/`. Nothing about an extension lives outside its folder. Its `commands`
 name what a person types after `./factory`, such as `./factory voice`.
 
 ## Tests
