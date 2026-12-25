@@ -1,0 +1,30 @@
+{
+  "name": "findings",
+  "description": "Work down a scanner's report: pick what's real, draft a few tickets for the loop, and scan again before a fix's pull request opens",
+  "commands": {"findings": {"script": "scripts/findings.py", "help": "Turn a scanner's report into tickets, and check each fix"}},
+  "files": [
+    {"from": "extensions/findings/scripts/findings.py", "to": "scripts/findings.py"},
+    {"from": "extensions/findings/skills/fix-findings/SKILL.md", "to": "skills/fix-findings/SKILL.md"},
+    {"from": "extensions/findings/docs/findings.md", "to": "docs/findings.md"},
+    {"from": "extensions/findings/tests/test_findings.py", "to": "tests/test_findings.py"}
+  ],
+  "rows": {
+    "AGENTS.md": [
+      "| [`skills/fix-findings/SKILL.md`](skills/fix-findings/SKILL.md) | A scanner's report or SARIF file to work through, or asked to pay down technical debt or fix security findings |"
+    ],
+    "skills/README.md": [
+      "| [`fix-findings/`](fix-findings/) | Confirms what a scanner found and drafts tickets the loop can fix. From the `findings` extension |"
+    ],
+    "scripts/README.md": [
+      "| [`findings.py`](findings.py) | From a scanner's report to a checked fix: `read`, `list`, `draft`, `verify`. From the `findings` extension; [`docs/findings.md`](../docs/findings.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`findings.md`](findings.md) | How to work down a scanner's report, and how the loop checks that a fix removed the finding. From the `findings` extension |"
+    ]
+  },
+  "loop_keys": ["findings"],
+  "setup": [
+    "Run your scanner so it writes SARIF, then run ./factory findings read <report> --in projects/<name> (python3 scripts/findings.py read in a factory from before 2027.01) and ask your agent to work through the findings",
+    "To have the loop scan again before each fix's pull request, add the two entries in docs/findings.md to loop.json, then stop the loop and start it again"
+  ]
+}
