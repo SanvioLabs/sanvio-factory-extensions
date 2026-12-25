@@ -34,10 +34,12 @@ import loop  # noqa: E402 (the factory's own: its settings, and how it starts an
 TYPED = "./factory security" if (ROOT / "factory").is_file() else "python3 scripts/security.py"
 INSTRUCTIONS = "agents/security-reviewer.md"
 FOUND = 3          # what a hook with "on_fail": "fix" exits with when it found something
-DIFF_CAP = 60_000  # the characters of a change that go in the prompt; the rest is in the copy
+DIFF_CAP = 60_000  # the characters of a change that go in the prompt; the whole of a longer one is in WHOLE, in the copy
+WHOLE = ".sanvio-change.diff"
 FIX_CAP = 18_000   # the characters that go to the builder: the loop keeps the last 20,000, and the worst comes first
 VERDICT = re.compile(r"\s*\*{0,2}Verdict:\*{0,2}\s*(NOT-READY|READY)\.?\*{0,2}\s*", re.I)
-FINDING = re.compile(r"#{2,4}\s+(?:\d+[.)]\s*)?[*\[]*(Critical|High|Medium|Low)\b", re.I)
+# "### High: title", "### 2. [Critical] title" and a bare "## High", but not "## High-level summary".
+FINDING = re.compile(r"#{2,4}\s+(?:\d+[.)]\s*)?[*\[]*(Critical|High|Medium|Low)(?:[*\]]*\s*:|[*]*\]|\s*[*]*\s*$)", re.I)
 SEVERITIES = ("critical", "high", "medium", "low")
 # Files an agent takes instructions or settings from.
 STEERS = re.compile(r"(^|/)((agents|claude|claude\.local|gemini)\.md|\.mcp\.json|\.(claude|codex|cursor|kiro|gemini)/.*)$", re.I)
@@ -104,8 +106,9 @@ def drop(folder):
         shutil.rmtree(str(folder), onerror=writable)
 
 
-def copy_of(checkout, start, head, where):
-    """A clean copy of one commit in where, with what steers an agent put back to how it was at start."""
+def copy_of(checkout, start, head, where, diff=""):
+    """A clean copy of one commit in where, with what steers an agent put back to how it was at start, and the whole of a
+    change too long for the prompt."""
     drop(where)
     git(checkout, "clone", "-q", "--shared", "--no-checkout", str(checkout), str(where))
     git(where, "checkout", "-q", "--detach", head)
@@ -115,12 +118,15 @@ def copy_of(checkout, start, head, where):
                 (Path(where) / name).unlink(missing_ok=True)
                 if git(where, "ls-tree", "--name-only", start, "--", name).strip():
                     git(where, "checkout", "-q", start, "--", name)
+    if len(diff) > DIFF_CAP:
+        (Path(where) / WHOLE).unlink(missing_ok=True)  # one the change brought could be a link to somewhere else
+        (Path(where) / WHOLE).write_text(diff, encoding="utf-8")
     return Path(where)
 
 
 # -- the reviewer ----------------------------------------------------------
 
-def prompt(files, diff, start=None, ticket="", before="", root=ROOT):
+def prompt(files, diff, ticket="", before="", root=ROOT):
     """What the reviewer is sent. files is None for a whole repo. Everything that isn't ours sits between two lines
     holding a word nobody could have guessed, so text in it can't close its own part."""
     try:
@@ -146,9 +152,9 @@ def prompt(files, diff, start=None, ticket="", before="", root=ROOT):
         out.append(part("The ticket", ticket[:20_000]))
     out.append(part("Every file it changes", "\n".join(files)))
     if len(diff) > DIFF_CAP:
-        out.append("\n\nThe change is too long to show whole. Below are its first {:,} characters of {:,}. Read the rest "
-                   "in the files listed above{}, and put what you didn't get to under Not checked.".format(
-                       DIFF_CAP, len(diff), ", or with git diff {} HEAD".format(start) if start else ""))
+        out.append("\n\nThe change is too long to show whole. Below are its first {:,} characters of {:,}. All of it is in "
+                   "{}, in the folder you're in: read that too, since a check that was taken out shows nowhere else. Put "
+                   "what you didn't get to under Not checked.".format(DIFF_CAP, len(diff), WHOLE))
     out.append(part("The change", diff[:DIFF_CAP]))
     return "".join(out) + "\n"
 
@@ -178,24 +184,37 @@ def session(command, text, cwd, timeout=None):
     return loop.reply_and_cost(out)
 
 
+def unwrapped(report):
+    """The report without a code block around the whole of it, which some models add."""
+    lines = (report or "").strip().splitlines()
+    if len(lines) > 2 and re.fullmatch(r"\s*(```+|~~~+)\s*(markdown|md)?\s*", lines[0]) and VERDICT.fullmatch(
+            next((line for line in lines[1:] if line.strip()), "")) and lines[-1].strip() == re.match(
+                r"\s*([`~]+)", lines[0]).group(1):
+        lines = lines[1:-1]
+    return "\n".join(lines)
+
+
 def read(report):
     """(True for READY, False for NOT-READY or None when it doesn't say; [(severity, text)], most serious first).
 
-    A verdict inside a code block is something it quoted. Two that disagree are no verdict. A READY above a Critical
-    or High finding counts as NOT-READY."""
-    said, found, fenced = set(), [], False
-    for line in (report or "").splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        elif not fenced:
-            verdict, finding = VERDICT.fullmatch(line), FINDING.match(line)
+    A finding runs to the next heading at its own level or above, so headings of its own stay in it. A verdict inside
+    a code block is something it quoted. Two that disagree are no verdict. A READY above a Critical or High finding
+    counts as NOT-READY."""
+    said, found, fence, level = set(), [], None, 0
+    for line in unwrapped(report).splitlines():
+        mark = re.match(r"\s*(```+|~~~+)", line)
+        if mark:
+            fence = mark.group(1)[:3] if fence is None else None if mark.group(1)[:3] == fence else fence
+        elif fence is None:
+            verdict, finding, heading = VERDICT.fullmatch(line), FINDING.match(line), re.match(r"(#{1,6})\s", line)
             if verdict:
                 said.add(verdict.group(1).upper())
                 continue
             if finding:
+                level = len(heading.group(1))
                 found.append((finding.group(1).lower(), [line]))
                 continue
-            if re.match(r"#{1,4}\s", line):
+            if heading and len(heading.group(1)) <= level:
                 found.append((None, []))
         if found:
             found[-1][1].append(line)
@@ -211,8 +230,11 @@ def serious(found):
 
 
 def to_fix(report, found):
-    """What the builder is told: each Critical and High finding, worst first, or the whole report if it has none."""
-    parts = serious(found) or [report.strip()]
+    """What the builder is told: each Critical and High finding, worst first, or the whole report if it has none, or
+    has one that's only a heading."""
+    parts = serious(found)
+    if not parts or any("\n" not in text for text in parts):
+        parts = [unwrapped(report)]
     kept, size = [], 0
     for text in parts:
         if kept and size + len(text) > FIX_CAP:
@@ -257,11 +279,11 @@ def check(event, root=ROOT, out=print):
         ready, found = read(report.read_text(encoding="utf-8"))
         before = "" if ready or ready is None else to_fix(report.read_text(encoding="utf-8"), found)
     ticket = folder / "ticket.md"
-    text = prompt(files, diff, start, ticket.read_text(encoding="utf-8") if ticket.exists() else "", before, root)
+    text = prompt(files, diff, ticket.read_text(encoding="utf-8") if ticket.exists() else "", before, root)
     copy = checkout.with_name(checkout.name + "-security")
     try:
         said, cost = session(loop.with_json(loop.split_command(agent_of(root)[0])), text,
-                             copy_of(checkout, start, head, copy))
+                             copy_of(checkout, start, head, copy, diff))
     finally:
         drop(copy)
     ready, found = read(said)
@@ -289,14 +311,15 @@ def review(folder, base=None, whole=False, root=ROOT, out=print):
         raise Refused("{} isn't in a git clone".format(folder))
     checkout, (agent, cfg) = Path(top).resolve(), agent_of(root)
     if whole:
-        start = head = git(checkout, "rev-parse", "HEAD").strip()
+        start, diff = git(checkout, "rev-parse", "HEAD").strip(), ""
+        head = start
         text = prompt(None, "", root=root)
     else:
         base = base or base_of(checkout, root)
         start, head, files, diff = change_in(checkout, base)
         if not files:
             raise Refused("nothing committed differs from origin/{}. Add --all to review the whole repo".format(base))
-        text = prompt(files, diff, start, root=root)
+        text = prompt(files, diff, root=root)
     if git(checkout, "status", "--porcelain").strip():
         out("Edits that aren't committed aren't reviewed.")
     out("Reviewing {} with `{}`. It's one agent session, and can take several minutes.".format(
@@ -305,7 +328,7 @@ def review(folder, base=None, whole=False, root=ROOT, out=print):
     tmp = Path(tempfile.mkdtemp(prefix="sanvio-security-")).resolve()
     try:
         said, cost = session(loop.with_json(loop.split_command(agent)), text,
-                             copy_of(checkout, start, head, tmp / checkout.name), cfg["agent_timeout"])
+                             copy_of(checkout, start, head, tmp / checkout.name, diff), cfg["agent_timeout"])
     finally:
         drop(tmp)
     kept = Path(root) / ".sanvio" / "security"
