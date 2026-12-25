@@ -70,6 +70,21 @@ def problems(folder, found, check_to, skeleton):
     return wrong
 
 
+def expanded(found, folder, extensions):
+    """extension.json with each folder entry, one ending in /, replaced by every file in it, as when a factory adds it."""
+    found["files"] = extensions.expand(found["files"], sorted(
+        path.relative_to(ROOT).as_posix() for path in folder.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"))
+    return found
+
+
+def place(files, skeleton):
+    for item in files:
+        to = skeleton / item["to"]
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(str(ROOT / item["from"]), str(to))
+
+
 def main(argv):
     if not argv or argv[0].startswith("-"):
         sys.exit(__doc__)
@@ -85,20 +100,16 @@ def main(argv):
         if argv[1:] and folder.name not in argv[1:]:
             continue
         print("== " + folder.name, flush=True)
-        found = extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8"))
-        # A folder entry, one ending in /, stands for every file in it, as it does when a factory adds it.
-        found["files"] = extensions.expand(found["files"], sorted(
-            path.relative_to(ROOT).as_posix() for path in folder.rglob("*")
-            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"))
+        found = expanded(extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8")), folder, extensions)
         wrong = problems(folder, found, extensions.check_to, skeleton)
         if wrong:
             print("\n".join(wrong), flush=True)
             failed.append(folder.name)
             continue
-        for item in found["files"]:
-            to = skeleton / item["to"]
-            to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(str(ROOT / item["from"]), str(to))
+        for need in found["requires"]:  # a factory has these on first
+            theirs = extensions.read_extension((ROOT / "extensions" / need / "extension.json").read_text(encoding="utf-8"))
+            place(expanded(theirs, ROOT / "extensions" / need, extensions)["files"], skeleton)
+        place(found["files"], skeleton)
         tests = [item["to"][:-len(".py")].replace("/", ".") for item in found["files"]
                  if item["to"].startswith("tests/test_")]
         if subprocess.run([sys.executable, "-m", "unittest", "-v"] + tests, cwd=str(skeleton)).returncode:

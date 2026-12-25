@@ -1,0 +1,43 @@
+# Fails a pull request in a product repo when the files AWS's code review agents read aren't what your factory's rules would
+# write. Copy it into that repo as .github/workflows/aws-review-drift.yml.
+#
+# Set two things there: the variable FACTORY_REPO, your factory as your-org/factory, and the secret FACTORY_DEPLOY_KEY, a
+# read-only deploy key for it. When it fails, run the two commands in docs/aws-code-review.md from the factory, and commit
+# what they write. It never calls AWS.
+name: AWS review files
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: aws review files match the rules
+    runs-on: ubuntu-24.04
+    # A pull request from a fork gets no secrets, so it can't read the factory.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ vars.FACTORY_REPO }}
+          ssh-key: ${{ secrets.FACTORY_DEPLOY_KEY }}
+          path: .factory
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/aws_code_review.py
+            /steering/review-rules.json
+            /steering/review-exceptions.json
+            /loop.json
+          sparse-checkout-cone-mode: false
+      - name: Compare both files with the rules
+        run: |
+          status=0
+          for what in security devops; do
+            python3 .factory/scripts/aws_code_review.py "$what" --project . --check || status=1
+          done
+          exit "$status"
