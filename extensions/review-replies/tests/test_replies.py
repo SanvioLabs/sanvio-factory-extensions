@@ -324,6 +324,204 @@ class Refusing(Case):
                 self.make()
 
 
+BRING = "import os; os.makedirs('auth', exist_ok=True); open('auth/a.py', 'w').write('x')\n"
+
+
+class Modes(Case):
+    """How much it does by itself (SPEC-013 in the skeleton)."""
+
+    def setUp(self):
+        super().setUp()
+        if replies.modes is None:
+            self.skipTest("this factory is from before modes")
+        found = json.loads((ROOT / "factory.json").read_text(encoding="utf-8"))["extensions"].get("review-replies", {})
+        lines = found.get("modes") or dict.fromkeys(replies.modes.MODES, "x")
+        (self.root / "factory.json").write_text(json.dumps({"extensions": {"review-replies": {
+            "source": {"repo": "https://github.com/example/x", "commit": "a" * 40, "path": ""}, "files": {}, "rows": {},
+            "modes": lines}}}), encoding="utf-8")
+        self.cfg["test_command"] = '"{}" -c ""'.format(sys.executable)
+        self.cfg["strict_agent"] = self.cfg["reader_agent"].replace("check", "second")
+        self.plays("second", "print('VERDICT: PASS')")
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+
+    def go(self, *args, mode=None, typed=None):
+        """(exit code, what it printed). typed: what a person answers at a terminal, or None for no terminal."""
+        if mode:
+            self.cfg["modes"] = {"review-replies": mode}
+        (self.root / "loop.json").write_text(json.dumps(self.cfg), encoding="utf-8")
+        out, stdin = io.StringIO(), io.StringIO(typed or "")
+        stdin.isatty = lambda: typed is not None
+        with mock.patch.object(replies.Replies.__init__, "__defaults__", (self.root, None)), \
+                mock.patch.object(sys, "stdin", stdin), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return replies.main(list(args)), out.getvalue()
+
+    def started(self):
+        return len(list(self.tmp.glob("*-prompt-*")))
+
+    def left(self):
+        """Whether anything has left this machine."""
+        return self.head() != self.first or bool(self.posts())
+
+    def test_report_starts_nothing_and_sends_nothing(self):
+        self.go("run", mode="ask")
+        before = self.started()
+        for args in (("run",), ("run", "34")):
+            code, out = self.go(*args, mode="report")
+            self.assertEqual(code, 0)
+            self.assertIn("Should be 2", out)
+        self.assertEqual(self.go("send", "34")[0], 1)
+        self.assertEqual((self.started(), self.left()), (before, False))
+
+    def test_ask_prepares_and_a_person_sends(self):
+        self.assertEqual(self.go("run", mode="ask")[0], 0)
+        self.assertFalse(self.left())
+        self.assertEqual(self.go("send", "34")[0], 0)
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_warn_and_auto_send_a_plain_one(self):
+        for mode in replies.SENDS:
+            with self.subTest(mode):
+                before = len(self.posts())
+                self.pull(threads=[[said(before + 1, "robin", "Set it")]])
+                self.plays("build", "open('app.py', 'w').write('x = {}\\n')\n".format(before + 5)
+                           + answer(("t{}".format(before + 1), "fixed", "Done.")))
+                self.assertEqual(self.go("run", mode=mode)[0], 0)
+                self.assertEqual(len(self.posts()), before + 1)
+
+    def test_each_reason_warn_waits(self):
+        bad = "open('app.py', 'w').write('x = 9\\n')\n" + answer(("t1", "fixed", "Done."))
+        good = FIX + answer(("t1", "fixed", "Done."))
+        nine = '"{}" -c "import sys; sys.exit(open(\'app.py\').read() == \'x = 9\\n\')"'.format(sys.executable)
+        for n, (why, build, check, more) in enumerate((
+                ("tests failed in round 1", [bad, good], ["PASS"], {"test_command": nine}),
+                ("reviewer sent round 1 back", [bad, good], ["FIX", "PASS"], {}),
+                ("no tests ran", [good], ["PASS"], {"test_command": ""}),
+                ("it declined a comment", [answer(("t1", "declined", "It's right as it is."))], ["PASS"], {}),
+                ("wasn't sure what a comment", [answer(("t1", "unsure", "Which one?"))], ["PASS"], {}),
+                ("it changed auth/a.py", [BRING + good], ["PASS"], {}),
+                ("it changed app.py", [good], ["PASS"], {"guarded": ["app*"]}))):
+            with self.subTest(why):
+                self.pull(threads=[[said(1, "robin", "Should be 2", updatedAt="2026-12-24T11:00:0{}Z".format(n))]])
+                for old in self.tmp.glob("*-prompt-*"):
+                    old.unlink()
+                self.plays("build", *build)
+                self.plays("check", *["print('VERDICT: {}')".format(v) for v in check])
+                kept = dict(self.cfg)
+                self.cfg.update(more)
+                self.assertEqual(self.go("run", mode="warn")[0], 0)
+                count = self.started()
+                self.assertIn("yours to send", (self.root / ".loop" / "replies" / "loop.log").read_text(encoding="utf-8"))
+                self.assertEqual(self.go("run")[0], 0)  # the loop looks again
+                self.assertEqual((self.started(), self.left()), (count, False))
+                for args in (("list",), ("show", "34")):
+                    self.assertIn(why, self.go(*args)[1])
+                self.cfg = kept
+        self.assertEqual(self.go("send", "34", mode="warn")[0], 0)  # a person has looked
+        self.assertTrue(self.left())
+
+    def test_auto_drops_a_guarded_file_and_asks_what_was_meant(self):
+        self.plays("build", BRING + FIX + answer(("t1", "fixed", "Done.")))
+        self.go("run", mode="auto")
+        self.assertEqual((self.left(), self.started()), (False, 1))
+        self.assertIn("auth/a.py, which auto never sends", (self.root / ".loop" / "replies" / "loop.log").read_text(encoding="utf-8"))
+        self.assertEqual(git(self.tree(), "status", "--porcelain"), "")
+        self.go("run")
+        self.assertEqual(self.started(), 1)
+        self.go("run", "34", mode="ask")  # prepared where a person would look, then the mode changes
+        count = self.started()
+        self.go("run", mode="auto")
+        self.assertEqual((self.left(), self.started()), (False, count))
+        self.pull(threads=[[said(8, "robin", "Hm")]])
+        self.plays("build", answer(("t8", "unsure", "Do you mean the name or the value?")))
+        self.go("run")
+        self.assertIn("Do you mean the name", self.posts()[0][1])
+
+    def test_an_older_answer_is_checked_for_guarded_files_again(self):
+        kept = self.root / ".loop" / "replies" / "ready-34.json"
+        for n, (mode, build, guarded) in enumerate(((m, b, g) for m in replies.SENDS
+                                                    for b, g in ((BRING, []), ("", ["app*"])))):
+            with self.subTest(mode=mode, guarded=guarded):
+                self.pull(threads=[[said(1, "robin", "Should be 2", updatedAt="2026-12-24T11:00:0{}Z".format(n))]])
+                self.plays("build", build + FIX + answer(("t1", "fixed", "Done.")))
+                self.cfg["guarded"] = []
+                self.go("run", "34", mode="ask")
+                ready = json.loads(kept.read_text(encoding="utf-8"))
+                if build:  # as the version before modes left it
+                    ready = {k: v for k, v in ready.items() if k not in ("look", "mode")}
+                    kept.write_text(json.dumps(ready), encoding="utf-8")
+                self.cfg["guarded"] = guarded
+                self.assertEqual(self.go("run", mode=mode)[0], 0)
+                self.assertFalse(self.left())
+
+    def test_strict_takes_a_yes_at_each_step(self):
+        for typed, started, pushed, posted in (("n\n", 0, False, 0), ("y\nn\n", 3, False, 0), ("y\nn\n", 3, True, 0),
+                                               ("y\n", 3, True, 1)):
+            with self.subTest(typed=typed, posted=posted):
+                code, out = self.go("run", "34", mode="strict", typed=typed)
+                self.assertEqual((code, self.started()), (0, started))
+                self.assertEqual((self.head() != self.first, len(self.posts())), (pushed, posted))
+        self.assertIn("Done.", out)
+
+    def test_strict_needs_a_terminal_a_second_model_and_its_review(self):
+        code, out = self.go("run", mode="strict")
+        self.assertEqual((code, self.started()), (0, 0))
+        self.assertIn("Should be 2", out)
+        self.go("run", mode="ask")
+        self.assertIn("without strict's second review", self.go("send", "34", mode="strict", typed="y\ny\n")[1])
+        self.plays("second", "print('VERDICT: FIX')")
+        self.go("run", "34", typed="y\ny\ny\n")
+        self.assertFalse(self.left())
+        self.plays("second", "print('VERDICT: PASS')")
+        self.go("run", "34", typed="y\nn\n")
+        self.assertIn("from a terminal", self.go("send", "34")[1])
+        self.pull(threads=[[said(1, "robin", "Should be 2, and guarded", updatedAt="2026-12-24T12:00:00Z")]])
+        self.plays("build", BRING + answer(("t1", "fixed", "Done.")))
+        self.go("run", "34", typed="y\ny\ny\n")
+        self.assertFalse(self.left())
+        for second in (None, "", self.cfg["reader_agent"] + " "):
+            self.cfg["strict_agent"] = second
+            with self.subTest(second):
+                self.assertIn("second reviewer", self.go("list")[1])
+
+    def test_a_mode_it_cant_keep_to_stops_it(self):
+        for bad in ("atuo", 3, None):
+            self.cfg["modes"] = {"review-replies": bad}
+            with self.subTest(bad):
+                self.assertEqual(self.go("run", "--send")[0], 1)
+        self.cfg["modes"] = {}
+        self.cfg["guarded"] = "app.py"
+        self.assertEqual(self.go("run", "--send")[0], 1)
+        self.assertEqual((self.started(), self.left()), (0, False))
+
+    def test_send_is_refused_where_the_mode_waits_and_works_where_none_is_set(self):
+        for mode in ("report", "strict", "ask"):
+            with self.subTest(mode):
+                code, out = self.go("run", "--send", mode=mode)
+                self.assertEqual((code, self.started()), (1, 0))
+                self.assertIn("never sends by itself", out)
+        del self.cfg["modes"]
+        self.plays("build", BRING + FIX + answer(("t1", "fixed", "Done.")))
+        self.assertEqual(self.go("run", "--send")[0], 0)  # as it did before there were modes
+        self.assertEqual(len(self.posts()), 1)
+
+    def test_the_repo_being_worked_has_no_say(self):
+        self.plays("build", "open('loop.json', 'w').write('{\"modes\": {\"review-replies\": \"auto\"}}')\n" + FIX
+                   + answer(("t1", "fixed", "Done.")))
+        self.go("run", mode="warn")
+        self.assertFalse(self.left())
+
+
+class BeforeModes(Case):
+    def test_a_mode_in_a_factory_without_them_stops_it(self):
+        self.cfg["modes"] = {"review-replies": "report"}
+        with mock.patch.object(replies, "modes", None):
+            with self.assertRaisesRegex(replies.Refused, "before they existed"):
+                self.make()
+            del self.cfg["modes"]
+            self.plays("build", BRING + FIX + answer(("t1", "fixed", "Done.")))
+            self.assertTrue(self.make().run(34))
+
+
 class CommandLine(Case):
     def test_run_send_answers_every_waiting_one_and_lets_go_of_the_lock(self):
         (self.root / "loop.json").write_text(json.dumps(self.cfg), encoding="utf-8")

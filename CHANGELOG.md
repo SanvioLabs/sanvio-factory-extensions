@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-24 · review-replies: choose how much it does without you
+
+Five modes, set with `./factory mode review-replies <mode>` in a factory on
+2027.02. `ask`, the default, prepares and waits. `warn` sends the plain ones and
+leaves you the rest, with the reason. `auto` sends everything that passes,
+`report` only lists, and `strict` wants your yes at each step and a second model's
+review. It can now also ask a reviewer what they meant. A hook you added by hand
+does what it did until you set a mode.
+
+**Do:** nothing. To use modes: `./factory update review-replies`.
+
 ## 2026-12-24 · Two hooks you can turn on with one command
 
 `review-replies` and `findings` each offer their hook, so you no longer copy it
