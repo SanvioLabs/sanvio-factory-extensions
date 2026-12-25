@@ -516,12 +516,12 @@ class CommandLine(Case):
         self.assertEqual(len(self.posts()), 1)
         self.assertFalse((self.root / ".loop" / "replies" / "lock").exists())
 
-    def unattended(self, *args):
+    def unattended(self, *args, code=0):
         """A run with no number, as the loop's hook does it each time it looks for work. How many agents it started."""
         before = len(list(self.tmp.glob("*-prompt-*")))
         (self.root / "loop.json").write_text(json.dumps(self.cfg), encoding="utf-8")
         with mock.patch.object(replies.Replies.__init__, "__defaults__", (self.root, None)):
-            self.assertEqual(replies.main(["run"] + list(args)), 0)
+            self.assertEqual(replies.main(["run"] + list(args)), code)
         return len(list(self.tmp.glob("*-prompt-*"))) - before
 
     def test_what_it_gave_up_on_is_left_until_something_changes(self):
@@ -551,8 +551,17 @@ class CommandLine(Case):
         self.cfg["max_issue_cost_usd"] = 0
         self.pull(threads=[[said(3, "robin", "Another")]])
         self.plays("build", "sys.exit(9)")
-        self.assertEqual(self.unattended("--send"), 1)
-        self.assertEqual(self.unattended("--send"), 1)  # signed out, or a limit: worth another try
+        self.assertEqual([self.unattended("--send") for _ in range(5)], [1, 1, 1, 0, 0])  # it may pass, but not for ever
+        self.pull(threads=[[said(4, "robin", "And another")]])
+        self.assertEqual([self.unattended("--send") for _ in range(4)], [1, 1, 1, 0])
+
+    def test_a_commit_that_is_refused_is_not_paid_for_for_ever(self):
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.plays("build", FIX + answer(("t1", "fixed", "Done.")))
+        self.assertEqual([self.unattended("--send", code=code) for code in (1, 1, 1, 0)], [1, 1, 1, 0])
 
     def test_what_is_prepared_is_kept_and_not_made_again(self):
         self.plays("build", FIX + answer(("t1", "fixed", "Done.")))

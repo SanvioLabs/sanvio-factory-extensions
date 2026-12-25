@@ -111,7 +111,8 @@ mode decides, and on `report`, `strict` and `ask` the script refuses `--send`: t
 the entry out and use `./factory hooks on review-replies`.
 
 Run this way, it answers what's new. Comments it gave up on, because no answer
-passed or the budget ran out, are left until someone comments or pushes again.
+passed, the budget ran out or it hit an error three times, are left until someone
+comments or pushes again.
 `list` says which. `./factory replies run 34` tries those again at any time.
 
 ## Good to know

@@ -44,6 +44,7 @@ DID = ("fixed", "answered", "declined", "unsure", "nothing")
 NAME = "review-replies"
 SENDS = ("warn", "auto")  # the modes that send by themselves
 COMMENT_CAP, REPLY_CAP = 4000, 2000
+TRIES = 3  # how often the same comments may end in an error before they're left
 QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
 pullRequest(number: $number) { number title url state headRefOid headRefName isCrossRepository
 reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved comments(first: 100) { pageInfo { hasNextPage }
@@ -406,13 +407,16 @@ class Replies:
             ", in " + self.mode if self.mode_set else ""), issue)
         try:
             ready = self.rounds(pull, issue, waiting, tree)
-        except BaseException:
+        except BaseException as err:
             self.put_back(tree, head)
+            if isinstance(err, Refused):  # such as a commit hook that says no, after the agent was paid for
+                self.failed(pull, issue, str(err))
             raise
         if ready is None:
             self.put_back(tree, head)
             return False
         self.save("ready", number, ready)
+        (self.dir / "failed-{}.json".format(number)).unlink(missing_ok=True)
         self.loop.log("READY", "pull request {}: read it with show {}, then send {}".format(number, number, number), issue)
         return True
 
@@ -434,8 +438,7 @@ class Replies:
                 return self.give_up(pull, issue, over)
             code, said = self.loop.agent("agent", build_prompt(pull, waiting, ticket, wrong), tree)
             if code != 0:
-                self.loop.log("GAVE UP", "the agent failed (exit {})".format(code), issue)
-                return None
+                return self.failed(pull, issue, "the agent failed (exit {})".format(code))
             self.git(tree, "add", "-A")
             changed = self.git(tree, "diff", "--cached", "--name-only", head)
             if changed:  # one commit, however many rounds it takes, and made before the tests can leave files about
@@ -494,8 +497,7 @@ class Replies:
         return self.give_up(pull, issue, "no answer passed in {} rounds. Its change was thrown away".format(cfg["max_rounds"]))
 
     def give_up(self, pull, issue, why):
-        """Leave these comments until one changes or a person runs it. Not for an agent that failed to run: that may
-        pass, and costs little to try again."""
+        """Leave these comments until one changes or a person runs it."""
         self.save("tried", pull["number"], self.asked(pull))
         self.loop.log("GAVE UP", why, issue)
         return None
@@ -520,6 +522,17 @@ class Replies:
         else:
             out.append("No code changes.")
         return "\n".join(out)
+
+    def failed(self, pull, issue, why):
+        """An error may pass, such as being signed out, so the next look tries again. But a session can be paid for
+        before it fails or runs out of time, so TRIES on the same comments is the end of it."""
+        before, asked = self.saved("failed", pull["number"]) or {}, self.asked(pull)
+        count = before.get("count", 0) + 1 if before.get("asked") == asked else 1
+        self.save("failed", pull["number"], {"asked": asked, "count": count})
+        if count >= TRIES:
+            return self.give_up(pull, issue, "{}, {} times on the same comments".format(why, count))
+        self.loop.log("GAVE UP", "{}. The next run tries again".format(why), issue)
+        return None
 
     def changed_since(self, ready, pull):
         """Why what was prepared no longer fits the pull request, or None."""
