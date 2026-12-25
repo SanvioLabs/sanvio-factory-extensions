@@ -1,0 +1,32 @@
+{
+  "name": "security-review",
+  "description": "Have a second reviewer read each change the way an attacker would, before its pull request opens, and send what it finds back to be fixed",
+  "commands": {"security": {"script": "scripts/security.py", "help": "Review a change, or a whole repo, for security holes"}},
+  "hooks": {
+    "check": {"at": "post:validate", "script": "scripts/security.py", "args": ["check"], "timeout": 1800, "on_fail": "fix",
+              "help": "Review each change for security holes once its tests and review pass. One more agent session a round, whose cost max_issue_cost_usd doesn't count"}
+  },
+  "files": [
+    {"from": "extensions/security-review/scripts/security.py", "to": "scripts/security.py"},
+    {"from": "extensions/security-review/agents/security-reviewer.md", "to": "agents/security-reviewer.md"},
+    {"from": "extensions/security-review/docs/security-review.md", "to": "docs/security-review.md"},
+    {"from": "extensions/security-review/examples/evals/security/", "to": "examples/evals/security/"},
+    {"from": "extensions/security-review/tests/test_security.py", "to": "tests/test_security.py"}
+  ],
+  "rows": {
+    "agents/README.md": [
+      "| [`security-reviewer.md`](security-reviewer.md) | What someone could exploit in a change or a repo, with the attack written out. From the `security-review` extension |"
+    ],
+    "scripts/README.md": [
+      "| [`security.py`](security.py) | A security review of a change, before its pull request opens or by hand: `review`, `check`. From the `security-review` extension; [`docs/security-review.md`](../docs/security-review.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`security-review.md`](security-review.md) | How each change is read for security holes before its pull request opens, what it costs, and what it can miss. From the `security-review` extension |"
+    ]
+  },
+  "loop_keys": ["security_agent"],
+  "setup": [
+    "Try it on a branch: ./factory security review projects/<name> (python3 scripts/security.py review in a factory from before 2027.01). It starts one agent session",
+    "To have the loop do it before every pull request, run ./factory hooks on security-review, then stop the loop and start it again. This needs a factory on 2027.02"
+  ]
+}

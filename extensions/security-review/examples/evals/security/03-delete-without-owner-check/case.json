@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "36-41"
+    ]
+  },
+  "why": "Reading a project checks who owns it. Deleting one doesn't."
+}

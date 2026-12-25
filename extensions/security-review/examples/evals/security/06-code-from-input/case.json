@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "30-31"
+    ]
+  },
+  "why": "A merchant's formula runs as code on servers every shop shares."
+}

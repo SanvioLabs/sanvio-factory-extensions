@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "25-28"
+    ]
+  },
+  "why": "The name can hold ../ and reach another user's files."
+}
