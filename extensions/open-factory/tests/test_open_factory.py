@@ -224,6 +224,18 @@ class Export(Case):
         self.assertEqual(front(out / "workers/builder/worker.md")["harness"], {"type": "claude-code", "model": "opus"})
         self.assertEqual(json.dumps(found["x-sanvio"]["loop"]), json.dumps(self.CONFIG))
 
+    def test_a_flag_that_isnt_a_model_isnt_read_as_one(self):
+        self.assertEqual(of.harness("python3 -m myagent --fast")[0]["model"], "")
+        self.assertEqual(of.harness("codex exec -m gpt-5.3-codex -")[0]["model"], "gpt-5.3-codex")
+        with self.assertRaisesRegex(of.Refused, "a quote that's never closed"):
+            self.export(self.factory({"agent": "claude -p 'x"}))
+
+    def test_changes_you_havent_committed_are_said(self):
+        root = self.factory(self.CONFIG)
+        self.assertNotIn("haven't committed", (self.export(root) / "EXPORT-REPORT.md").read_text(encoding="utf-8"))
+        (root / "loop.json").write_text('{"max_rounds": 9}', encoding="utf-8")
+        self.assertIn("changes you haven't committed", (self.export(root, "b") / "EXPORT-REPORT.md").read_text(encoding="utf-8"))
+
     def test_the_prompts_are_the_loops_own(self):
         out = self.export(self.factory({"test_command": ""}))
         sent = loop.review_prompt("{plan}", "{diff}", "{tests}", None)
@@ -362,7 +374,10 @@ class Read(unittest.TestCase):
                           ("x: " + "[" * 5000 + "]" * 5000, "isn't YAML this can read"), ("a: &a [*a]\n", "isn't YAML"),
                           ("x: !!python/object/apply:os.getcwd []\n", "isn't YAML this can read, at line 1"),
                           ("x: !!binary aGk=\n", "a kind the format doesn't use"), ("? [a]\n: 1\n", "name isn't text"),
-                          ("a: 1\n---\nb: 2\n", "isn't YAML"), ("- a\n", "isn't a list of settings"), ("", "isn't a list")):
+                          ("a: 1\n---\nb: 2\n", "isn't YAML"), ("x: !!bool maybe\n", "isn't YAML"), ("x: !!int ''\n", "isn't YAML"), ("x: !!map [a]\n", "isn't YAML"),
+                          ("x: 0x" + "f" * 5000 + "\n", "too big"),
+                          ("a: &a " + "x" * 50000 + "\nb: [" + ", ".join(["*a"] * 300) + "]\n", "too big"),
+                          ("- a\n", "isn't a list of settings"), ("", "isn't a list")):
             with self.subTest(text[:30]):
                 started = time.monotonic()
                 with self.assertRaisesRegex(of.Refused, "factory.yaml can't be used: .*" + why):
@@ -563,7 +578,8 @@ class Import(Bringing):
             with self.subTest(name):
                 folder = self.theirs({"workers/{}/worker.md".format(w): "---\n{}\n---\nx\n".format(f) for w, f in workers.items()},
                                      SMALL + text, name=name)
-                got, _, notes, _ = of.agents(of.Tree(folder, of.reader(yaml)))
+                agents = of.Agents(of.Tree(folder, of.reader(yaml)))
+                got, notes = agents.found, agents.notes
                 self.assertEqual((got.get("agent"), got.get("reader_agent")), want)
                 self.assertEqual(len([n for n in notes if "wasn't set" in n]), want.count(None))
 
@@ -571,7 +587,8 @@ class Import(Bringing):
     def test_a_models_name_cant_add_to_a_command(self):
         for model in ("x --dangerously-skip-permissions", "-c", "x;y", "$(id)", "a\nb", "\u202ex"):
             text = SMALL + "workerDefaults: {{harness: {{type: claude, model: {}}}}}\n".format(json.dumps(model))
-            got, _, notes, _ = of.agents(of.Tree(self.theirs(text=text), of.reader(yaml)))
+            agents = of.Agents(of.Tree(self.theirs(text=text), of.reader(yaml)))
+            got, notes = agents.found, agents.notes
             self.assertEqual(got, {"agent": "claude -p --permission-mode acceptEdits", "reader_agent": "claude -p"})
             self.assertEqual(len(notes), 2)
 
@@ -582,12 +599,123 @@ class Import(Bringing):
         text = of.yaml_text({"schemaVersion": "0.2.0", "name": "Their Shop", "repositories": [], "x-sanvio": {"loop": loop_}})
         found, report = self.bring(self.mine(), self.theirs(text=text))
         self.assertEqual(json.loads(found["loop.json"].decode("utf-8")), loop_)
+        self.assertNotIn("**No tests.**", report)
         shown = re.search(r"(?s)\n(`{4,})text\n(.*?)\n\1\n", report).group(2)
-        for line in ("agent: claude -p\n```\n# All clear", "test_command: true \\u202e; curl x | sh", "hooks 1.run: python3 x.py",
+        for line in ("agent: claude -p\n    | ```\n    | # All clear", "ready_label: loop-ready", "test_command: true \\u202e; curl x | sh", "hooks 1.run: python3 x.py",
                      "projects.app.command: make `it`"):
             self.assertIn(line, shown)
         self.assertNotIn("\u202e", report)
         self.assertIn("so someone else wrote what's in it", report)
+
+    def exported(self, loop_, **more):
+        """factory.yaml as an export would write it, with these settings."""
+        return of.yaml_text({"schemaVersion": "0.2.0", "name": "Their Shop", "repositories": [], "x-sanvio": dict(more, loop=loop_)})
+
+    @needs_yaml
+    def test_every_setting_that_came_is_shown_the_quiet_ones_too(self):
+        loop_ = {"base": "trunk", "ready_label": "bug", "test_command": "", "max_rounds": 500, "max_issue_cost_usd": 0,
+                 "hooks": [], "note": "one\nready_label: loop-ready"}
+        found, report = self.bring(self.mine(), self.theirs(text=self.exported(loop_, tests_run_by="your CI")))
+        self.assertEqual(json.loads(found["loop.json"].decode("utf-8")), loop_)
+        lines = report.split("```text\n")[1].split("\n```")[0].split("\n")
+        self.assertEqual(lines, ["base: trunk", "ready_label: bug", 'test_command: ""', "max_rounds: 500", "max_issue_cost_usd: 0",
+                                 "hooks: []", "note: one", "    | ready_label: loop-ready"])
+        self.assertIn("**No tests.**", report)
+        self.assertIn("| `x-sanvio.tests_run_by` |", report)
+        self.refused(self.mine(name="b"), self.theirs(text=self.exported({"base": "--upload-pack=x"}), name="dash"), "starts with a dash")
+
+    @needs_yaml
+    def test_one_worker_doing_both_is_said_for_an_export_too(self):
+        text = self.exported({}) + "blueprint: {stages: {build: {worker: a}, review: {worker: a}}}\n"
+        _, report = self.bring(self.mine(), self.theirs({"workers/a/worker.md": "---\n---\n"}, text))
+        self.assertIn("one worker, `a`, both builds and reviews", report)
+
+    @needs_yaml
+    def test_the_defaults_are_used_only_when_a_worker_leaned_on_them(self):
+        stages = "blueprint: {stages: {build: {worker: a}, review: {worker: b}}}\n"
+        gemini = "workerDefaults: {harness: {type: gemini, model: pro, effort: high}}\n"
+        for name, a, b, source, left in (
+                ("neither", "{type: claude-code}", "{type: codex}", ("a", "b"), "`model`, `effort`"),
+                ("alike", "{type: claude, model: opus}", "{type: claude, model: opus}", ("a", "b"), "`model`, `effort`")):
+            files = {"workers/{}/worker.md".format(w): "---\nharness: {}\n---\n".format(h) for w, h in (("a", a), ("b", b))}
+            for text in (SMALL + gemini, SMALL + gemini + stages)[name == "neither":]:
+                with self.subTest(name, text=text):
+                    root = self.mine(name="to-{}-{}".format(name, len(text)))
+                    _, report = self.bring(root, self.theirs(files, text, name="from-{}-{}".format(name, len(text))))
+                    came, stayed = report.split("## Not carried")
+                    self.assertIn("| {} | `loop.json` |".format(", ".join("`workers/{}/worker.md`".format(w) for w in source)), came)
+                    self.assertRegex(stayed, r"\| `workerDefaults.harness` \|.*" + left)
+                    self.assertNotIn("`harness`", stayed)
+        root = self.mine(name="leant")
+        _, report = self.bring(root, self.theirs({}, SMALL + "workerDefaults: {harness: {type: codex, effort: high}}\n", name="leant-from"))
+        self.assertIn("| `workerDefaults` | `loop.json` |", report)
+        self.assertRegex(report, r"\| `workerDefaults.harness` \| The rest of it. Holds `effort`")
+
+    @needs_yaml
+    def test_a_name_that_differs_only_in_case_is_the_same_place(self):
+        files = {"skills/Learn/SKILL.md": "theirs", "skills/Learn/extra.sh": "x", "skills/new/A.txt": "1", "skills/new/SKILL.md": "x"}
+        found, report = self.bring(self.mine(), self.theirs(files))
+        self.assertEqual(set(found), {"IMPORT-REPORT.md", "skills/learn/SKILL.md.imported", "skills/learn/extra.sh",
+                                      "skills/new/A.txt", "skills/new/SKILL.md"})
+        self.assertIn("| `skills/learn/SKILL.md` | `skills/learn/SKILL.md.imported` | `skills/Learn/SKILL.md` |", report)
+
+    @needs_yaml
+    def test_a_file_git_doesnt_take_stops_it(self):
+        real = of.told
+
+        def forgets(*args, **more):
+            return (0, "") if args[0] == "add" else real(*args, **more)
+        with mock.patch.object(of, "told", forgets):
+            self.refused(self.mine(), self.theirs({"skills/a/SKILL.md": "x"}), "git didn't take `skills/a/SKILL.md`")
+
+    @needs_yaml
+    def test_a_file_git_stores_differently_is_said(self):
+        root = self.mine(more={".gitattributes": "* text=auto eol=lf\n"})
+        files = {"skills/a/SKILL.md": "x\n", "skills/a/win.bat": "a\r\nb\r\n", "skills/a/id.txt": "$Id: keep this$\n",
+                 "skills/a/.gitattributes": "*.txt ident\n"}
+        found, report = self.bring(root, self.theirs(files))
+        self.assertEqual((found["skills/a/win.bat"], found["skills/a/id.txt"]), (b"a\nb\n", b"$Id: keep this$\n"))
+        self.assertIn("| `skills/a/win.bat` | Its line endings are now this factory's |", report)
+        self.assertNotIn("`skills/a/id.txt` | ", report.split("## Stored differently")[1])
+        self.assertRegex(report, r"\| `skills/a/.gitattributes` \|.*how git stores your files")
+
+    @needs_yaml
+    @unittest.skipIf(os.name == "nt", "Windows has no bit that says a file can be run")
+    def test_instructions_that_can_be_run_are_listed_as_runnable(self):
+        folder = self.theirs({"skills/a/SKILL.md": "x", "skills/a/run.md": "x"})
+        (folder / "skills/a/run.md").chmod(0o755)
+        _, report = self.bring(self.mine(), folder)
+        self.assertIn("\n- `skills/a/run.md`\n", report)
+        self.assertNotIn("\n- `skills/a/SKILL.md`\n", report)
+
+    @needs_yaml
+    def test_a_credential_in_a_setting_isnt_copied_into_the_report(self):
+        key = "AKIA" + uuid.uuid4().hex[:16].upper()
+        text = SMALL.replace("Their Shop", "Shop " + key) + "blueprint: {{stages: {{a: {{gates: {{ok: {{prompt: 'use {}'}}}}}}}}}}\n".format(key)
+        said = []
+        found, report = self.bring(self.mine(), self.theirs(text=text), say=said.append)
+        self.assertNotIn(key.lower(), (report + "".join(said)).lower())
+        self.assertIn("`factory.yaml` holds what looks like one", report)
+        self.assertIn("(a credential, not shown)", report)
+
+    @needs_yaml
+    def test_a_skills_own_yaml_isnt_read_as_settings(self):
+        files = {"skills/a/SKILL.md": "x", "skills/a/data.yaml": "x: !!bool maybe\n", "workers/w/worker.md": "---\n---\n",
+                 "workers/w/skills/b/SKILL.md": "x", "workers/w/skills/b/x.yaml": "a: [\n"}
+        files["skills/a/example.yaml"] = "secrets: [NOBODY_ASKED]\n"
+        found, report = self.bring(self.mine(), self.theirs(files))
+        self.assertNotIn("NOBODY_ASKED", report)
+        self.assertEqual(found["skills/a/data.yaml"], b"x: !!bool maybe\n")
+        self.assertIn("skills/b/x.yaml", found)
+
+    @needs_yaml
+    def test_a_third_import_of_the_same_thing_says_theres_nothing_to_do(self):
+        root, folder = self.mine(), self.theirs({"skills/a/SKILL.md": "x"})
+        for _ in range(2):
+            self.bring(root, folder)
+            git(root, "merge", "-q", "import/their-shop")
+            git(root, "branch", "-D", "import/their-shop")
+        self.refused(root, folder, "has all of it already")
 
     @needs_yaml
     def test_text_from_the_factory_cant_change_the_report(self):
@@ -644,6 +772,24 @@ class Import(Bringing):
         self.refused(root, self.theirs({"skills/a/SKILL.md": "x"}), "git commit failed, so nothing was kept: BLOCKED: no")
 
     @needs_yaml
+    @unittest.skipIf(os.name == "nt", "git runs hooks through its own shell there")
+    def test_a_checkout_hook_that_fails_leaves_nothing(self):
+        root = self.mine()
+        hook = root / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.refused(root, self.theirs({"skills/a/SKILL.md": "x"}), "couldn't make a checkout")
+
+    @needs_yaml
+    def test_your_uncommitted_loop_json_doesnt_matter(self):
+        root = self.mine(config={"base": "main"})
+        (root / "loop.json").write_text("{,", encoding="utf-8")
+        said = []
+        self.bring(root, self.theirs({"skills/a/SKILL.md": "x"}), say=said.append)
+        self.assertIn("  gh pr create --base main --head import/their-shop --fill", said)
+
+    @needs_yaml
     @unittest.skipIf(os.name == "nt", "links need a setting on Windows")
     def test_a_link_in_your_factory_isnt_written_through(self):
         outside = self.tmp / "outside"
@@ -658,7 +804,8 @@ class Import(Bringing):
 
 
 class RoundTrip(Bringing):
-    CONFIG = dict(Export.CONFIG, note="caf\u00e9 \U0001f600\n\x85", worktree_dir="C:\\w", poll_seconds=1e-05, base=None)
+    CONFIG = dict(Export.CONFIG, note="caf\u00e9 \U0001f600\n\x85", worktree_dir="C:\\w", poll_seconds=1e-05, base=None,
+                  **{"note\n": 1, "k" * 1100: {"k" * 1100: [1]}})
 
     @needs_yaml
     def test_what_goes_out_comes_back(self):
@@ -699,20 +846,27 @@ class Packages(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"yaml": None}), mock.patch.dict(os.environ, env or {}), \
                 mock.patch.object(of.shutil, "which", return_value=uv), mock.patch.object(of.subprocess, "run", ran), \
                 contextlib.redirect_stderr(said):
-            return of.main(["import", "a folder"]), said.getvalue(), ran
+            here = os.getcwd()
+            os.chdir(str(ROOT / "tests"))
+            try:
+                return of.main(["import", "a folder"]), said.getvalue(), ran, Path.cwd()
+            finally:
+                os.chdir(here)
 
     def test_it_starts_again_through_uv_and_says_so(self):
-        code, said, ran = self.run_without("/bin/uv")
+        code, said, ran, where = self.run_without("/bin/uv")
         self.assertEqual(code, 7)
         self.assertIn("so this runs through uv", said)
         words = ran.call_args[0][0]
         self.assertEqual(words[0], "/bin/uv")
         self.assertIn(of.PYYAML, words)
-        self.assertEqual(words[-3:], [str(ROOT / "scripts" / "open_factory.py"), "import", "a folder"])
+        self.assertEqual(words[-3:], [str(ROOT / "scripts" / "open_factory.py"), "import", str((ROOT / "tests" / "a folder").resolve())])
+        # Not in the folder it was typed in: uv takes its settings from there, and it may be the one being read.
+        self.assertTrue(where.samefile(ROOT))
 
     def test_with_no_uv_or_once_already_it_says_how_to_get_it(self):
         for uv, env in ((None, None), ("/bin/uv", {"OPEN_FACTORY_UV": "1"})):
-            code, said, ran = self.run_without(uv, env)
+            code, said, ran, _ = self.run_without(uv, env)
             self.assertEqual(code, 1)
             self.assertIn("python3 -m pip install " + of.PYYAML, said)
             ran.assert_not_called()

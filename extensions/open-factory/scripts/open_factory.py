@@ -16,6 +16,7 @@ Neither changes your checkout, pushes, or opens a pull request. Python 3.9+. Exp
 needs PyYAML, and fetches it through uv when it isn't installed. docs/open-factory.md has more.
 """
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -25,6 +26,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -38,7 +40,9 @@ PYYAML = "pyyaml==6.0.3"
 MOST_FILES = 20000  # past this, the folder named is probably not a factory's
 MOST_BYTES = 5 * 1000 * 1000  # one file of a skill
 MOST_YAML = 1000 * 1000
+MOST_TOTAL = 100 * 1000 * 1000  # every skill together
 MOST_VALUES = 50000  # in one YAML file, repeats counted, so a small file can't unfold into a huge one
+MOST_TEXT = 2 * MOST_YAML  # the same, for the text in it
 # What the format calls the agents this factory's guides cover. gemini is one other factories use.
 HARNESSES = {"claude": "claude-code", "codex": "codex", "gemini": "gemini"}
 
@@ -121,7 +125,7 @@ def check_secrets(files):
 
 # -- YAML and Markdown, written -----------------------------------------------
 
-PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 NOT_PLAIN = {"y", "n", "yes", "no", "on", "off", "true", "false", "null"}  # YAML reads these as something else
 HARD = re.compile("[\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff\ud800-\udfff]")  # legal in JSON's quotes, not in YAML's
 
@@ -151,7 +155,9 @@ def to_yaml(value, indent=0):
     lines = []
     if isinstance(value, dict):
         for key, inner in value.items():
-            name = key if PLAIN_KEY.match(key) and key.lower() not in NOT_PLAIN else quoted(key)
+            name = key if PLAIN_KEY.fullmatch(key) and key.lower() not in NOT_PLAIN else quoted(key)
+            if len(name) > 1000:  # YAML looks no further than 1024 characters for a key's colon, unless it's marked
+                name = "? {}\n{}".format(name, pad)
             if isinstance(inner, (dict, list)) and inner:
                 lines += ["{}{}:".format(pad, name)] + to_yaml(inner, indent + 1)
             else:
@@ -178,14 +184,20 @@ UNSEEN = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\
                     "|[\U000e0000-\U000e007f]")
 
 
+SECRET_SHOWN = re.compile(r"AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+
+
 def shown(text):
-    """text with each character a reader couldn't see spelled out, so a report can't hide or reorder anything."""
-    return UNSEEN.sub(lambda m: "\\u{:04x}".format(ord(m.group())), str(text))
+    """text with each character a reader couldn't see spelled out, so a report can't hide or reorder anything, and
+    with no credential in it."""
+    text = SECRET_SHOWN.sub("(a credential, not shown)", str(text))
+    return UNSEEN.sub(lambda m: "\\u{:04x}".format(ord(m.group())), text)
 
 
 def code(text, most=160):
     """text as inline code that fits a table cell and can't end early."""
-    text = shown(text).replace("`", "'").replace("|", "\\|")
+    # A backslash before a pipe would undo the pipe's own, and split the cell.
+    text = shown(text).replace("`", "'").replace("\\|", "\\u005c|").replace("|", "\\|")
     return "`{}`".format(text if len(text) <= most else text[:most].rstrip("\\") + "...") if text.strip() else "(empty)"
 
 
@@ -217,11 +229,14 @@ def repository(address):
 
 def harness(command):
     """(the harness entry for an agent command, whether the format has a name for it)."""
-    words = loop.split_command(command) if isinstance(command, str) else []
+    try:
+        words = loop.split_command(command) if isinstance(command, str) else []
+    except ValueError:
+        raise Refused("loop.json has an agent command with a quote that's never closed")
     program = loop.program_name(words) if words else ""
     model = ""
     for at, word in enumerate(words):
-        if word in ("--model", "-m") and at + 1 < len(words):
+        if (word == "--model" or word == "-m" and program in ("codex", "gemini")) and at + 1 < len(words):
             model = words[at + 1]
         elif word.startswith("--model="):
             model = word[len("--model="):]
@@ -234,12 +249,15 @@ def harness(command):
 def settings(root):
     """(what loop.json sets, None) when git tracks one. ({}, a note) when there's none, or it isn't tracked."""
     path = Path(root) / "loop.json"
-    if "loop.json" not in tracked(root, "loop.json"):
+    mode = tracked(root, "loop.json").get("loop.json")
+    if mode is None:
         return {}, "`loop.json` isn't tracked by git, so its settings weren't written: commit it, and export again" \
             if path.exists() else None
+    if mode not in ("100644", "100755") or path.is_symlink():
+        raise Refused("loop.json is a link. Replace it with the file, then run this again")
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as why:
+    except (OSError, ValueError, RecursionError) as why:
         raise Refused("loop.json can't be read: {}".format(why))
     if not isinstance(found, dict):
         raise Refused("loop.json isn't an object of settings")
@@ -296,6 +314,8 @@ def tree(root):
     mine, untracked = settings(root)
     cfg = dict(loop.DEFAULTS, **mine)
     notes = [untracked] if untracked else []
+    if git("diff", "--quiet", "HEAD", "--", "skills", "loop.json", cwd=root)[0] != 0:
+        notes.append("Your skills or `loop.json` have changes you haven't committed. This holds them as they are now")
     files, runnable = {}, set()
     for path, mode in tracked(root, "skills").items():
         if mode not in ("100644", "100755"):
@@ -308,6 +328,8 @@ def tree(root):
             continue
         if mode == "100755":
             runnable.add(path)
+    if runnable and os.name == "nt":
+        notes.append("{} of your scripts could be run directly, and Windows can't mark them so".format(len(runnable)))
     check_secrets(dict(files, **{"loop.json": json.dumps(mine, ensure_ascii=False).encode("utf-8", "replace")}))
 
     found = repository(os.fsdecode(git("config", "--get", "remote.origin.url", cwd=root)[1]))
@@ -426,22 +448,28 @@ def reader(yaml):
         Strict.add_constructor("tag:yaml.org,2002:" + kind, no)
 
     def count(value, left, depth=0):
-        left -= 1
-        if left < 0 or depth > 100:
+        """left, as [values, characters], less what value holds."""
+        left[0] -= 1
+        if isinstance(value, dict):
+            left[1] -= sum(map(len, value))
+        elif isinstance(value, str):
+            left[1] -= len(value)
+        if min(left) < 0 or depth > 100 or isinstance(value, int) and value.bit_length() > 256:
             raise Refused("it's too big or too deep to be a factory's")
         for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
-            left = count(inner, left, depth + 1)
-        return left
+            count(inner, left, depth + 1)
 
     def read(text):
         try:
             found = yaml.load(text, Loader=Strict)  # a SafeLoader, above
-            count(found, MOST_VALUES)
+            count(found, [MOST_VALUES, MOST_TEXT])
             return found
         except yaml.YAMLError as why:
             mark = getattr(why, "problem_mark", None)
             raise Refused("it isn't YAML this can read{}".format(", at line {}".format(mark.line + 1) if mark else ""))
-        except (RecursionError, ValueError):
+        except Refused:
+            raise
+        except Exception:  # PyYAML lets several kinds through on a value that isn't what its tag says
             raise Refused("it isn't YAML this can read")
     return read
 
@@ -515,13 +543,17 @@ class Tree:
         if not (self.folder / "factory.yaml").is_file():
             raise Refused("{} has no factory.yaml. Name the folder that does".format(self.folder))
         self.files, self.gits, self.others = scan(self.folder)
-        self.docs, self.unread, self.bodies = {}, {}, {}
+        self.docs, self.unread, self.bodies, self.secretive = {}, {}, {}, []
         for path in self.files:
             kind = kind_of(path)
             if kind is None or not (path.endswith((".yaml", ".yml")) or path.endswith(kind.markdown)):
                 continue
+            if path.startswith("skills/") or path.startswith("workers/") and path.count("/") > 2:
+                continue  # a skill's own files are carried or listed, never read as settings
             try:
                 text = text_of(self.folder / path)
+                if SECRET_SHOWN.search(text):
+                    self.secretive.append(path)
                 if path.endswith(".md"):
                     text, self.bodies[path] = split_front(text)
                 found = read(text)
@@ -540,7 +572,7 @@ class Tree:
         self.name = self.root.get("name")
         if not isinstance(self.name, str) or not self.name.strip():
             raise Refused("factory.yaml has no name")
-        self.slug = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")[:40].strip("-") or "factory"
+        self.slug = re.sub(r"[^a-z0-9]+", "-", SECRET_SHOWN.sub("", self.name).lower()).strip("-")[:40].strip("-") or "factory"
         self.workers = {path.split("/")[1]: self.docs[path] for path in self.docs
                         if re.match(r"^workers/[^/]+/worker\.md$", path)}
         self.stages = []  # (its place in factory.yaml, its name, itself), nested ones included
@@ -623,25 +655,26 @@ def staffed(tree, names, role):
 
 
 def runs_on(tree, worker):
-    """((the tool's name in the format, its model), None) for a worker, or (None, why it can't be told). With no
-    worker, the factory's defaults."""
+    """((the tool's name in the format, its model), None, what came from the factory's defaults) for a worker, or
+    (None, why it can't be told, nothing). With no worker, the factory's defaults."""
     defaults = next((a_dict(tree.root.get(key)) for key in DEFAULTS_KEYS if key in tree.root), {})
     front = {} if worker is None else tree.workers.get(worker)
     if front is None:
-        return None, "its worker, {}, isn't in the folder".format(code(worker))
+        return None, "its worker, {}, isn't in the folder".format(code(worker)), ()
     base, own = a_dict(defaults.get("harness")), a_dict(front.get("harness"))
     if front.get("model"):
-        return None, "it names a model, {}, and not the tool that runs it".format(code(front["model"]))
+        return None, "it names a model, {}, and not the tool that runs it".format(code(front["model"])), ()
     if front.get("extends") and not own.get("type"):
-        return None, "it builds on {}, whose settings aren't in the folder".format(shared(front["extends"]))
+        return None, "it builds on {}, whose settings aren't in the folder".format(shared(front["extends"])), ()
     tool = own.get("type") or base.get("type")
     if not isinstance(tool, str):
         return None, "it names a model, {}, and not the tool that runs it".format(code(defaults["model"])) \
-            if defaults.get("model") else "it names no tool"
+            if defaults.get("model") else "it names no tool", ()
+    leant = () if own.get("type") else ("type",)
     model = own.get("model")
-    if model is None:
-        model = base.get("model") if tool == base.get("type") else ""
-    return (tool, str(model) if isinstance(model, (str, int, float)) else ""), None
+    if model is None and tool == base.get("type") and "model" in base:
+        model, leant = base["model"], leant + ("model",)
+    return (tool, str(model) if isinstance(model, (str, int, float)) else ""), None, leant
 
 
 def command(tool, model, reads):
@@ -661,29 +694,45 @@ def command(tool, model, reads):
     return " ".join(word for word in words if word), note
 
 
-def agents(tree):
-    """({loop.json key: command}, {worker or None for the factory's defaults: the keys it became}, notes, whether one
-    worker builds and reviews)."""
-    builder, reviewer = staffed(tree, BUILDS, "implement"), staffed(tree, REVIEWS, "review")
-    everyone = {runs_on(tree, name)[0] for name in tree.workers or [None]}
-    found, became, notes = {}, {}, []
-    for key, who, does in (("agent", builder, "builds"), ("reader_agent", reviewer, "reviews")):
-        if who is None and tree.workers and not (len(everyone) == 1 and None not in everyone):
-            notes.append("`{}` wasn't set: no one worker clearly {}".format(key, does))
-            continue
-        runs, why = runs_on(tree, who) if who is not None or not tree.workers else (next(iter(everyone)), None)
-        if runs:
-            found[key], why = command(runs[0], runs[1], key == "reader_agent")
-            if found[key] is None:
-                del found[key]
-            elif why:
-                notes.append(why)
-                why = None
-        if why:
-            notes.append("`{}` wasn't set: {}".format(key, why))
-        else:
-            became.setdefault(who, []).append(key)
-    return found, became, notes, builder is not None and builder == reviewer
+class Agents:
+    """Which commands a tree's workers become."""
+
+    def __init__(self, tree):
+        self.found, self.notes = {}, []  # {loop.json key: command}, and why one wasn't set
+        self.used = {}  # {worker: the parts of its own harness that were used}
+        self.leant = set()  # the same, for the factory's defaults
+        everyone = {name: runs_on(tree, name) for name in tree.workers or [None]}
+        alike = {runs for runs, _, _ in everyone.values()}
+        for key, names, role, does in (("agent", BUILDS, "implement", "builds"), ("reader_agent", REVIEWS, "review", "reviews")):
+            who = staffed(tree, names, role)
+            if who is None and tree.workers and (len(alike) != 1 or None in alike):
+                self.notes.append("`{}` wasn't set: no one worker clearly {}".format(key, does))
+                continue
+            sources = everyone if who is None else {who: runs_on(tree, who)}
+            runs, why, _ = next(iter(sources.values()))
+            if runs:
+                line, note = command(runs[0], runs[1], key == "reader_agent")
+                if line is None:
+                    why = note
+                else:
+                    self.found[key] = line
+                    self.notes += [note] if note else []
+                    for name, (_, _, leant) in sources.items():
+                        self.leant |= set(leant)
+                        own = {"type", "model"} & set(a_dict(a_dict(tree.workers.get(name)).get("harness")))
+                        if own - set(leant):
+                            self.used.setdefault(name, set()).update(own - set(leant))
+            if why:
+                self.notes.append("`{}` wasn't set: {}".format(key, why))
+
+    def sources(self):
+        return ["workers/{}/worker.md".format(name) for name in self.used] + (["workerDefaults"] if self.leant else [])
+
+
+def self_reviewer(tree):
+    """The worker that both builds and reviews, or None."""
+    builder = staffed(tree, BUILDS, "implement")
+    return builder if builder is not None and builder == staffed(tree, REVIEWS, "review") else None
 
 
 def shared(value):
@@ -700,37 +749,78 @@ class Brought:
     """What an import wrote and what it didn't: rows for the report, and the paths to commit."""
 
     def __init__(self, where):
-        self.where = where
+        self.where, self.wrote, self.runs, self.altered = where, {}, set(), {}
         self.paths, self.carried, self.changed, self.same, self.beside, self.left = [], [], [], [], [], []
+
+    def home(self, path):
+        """path, spelled as this factory already has it. learn/ and Learn/ are one folder on most Macs and Windows PCs,
+        so they are here too, whatever this machine does."""
+        at, parts = self.where, []
+        for part in unicodedata.normalize("NFC", path).split("/"):
+            have = os.listdir(str(at)) if at.is_dir() and not at.is_symlink() else []
+            if part not in have:
+                part = next((one for one in have if unicodedata.normalize("NFC", one).casefold() == part.casefold()), part)
+            at = at / part
+            parts.append(part)
+        return "/".join(parts)
 
     def put(self, path, data, source, changed=None, run=False, same=None):
         """Write path unless a different file is there, which stays, with this one beside it. source is one path, or a
         list of them."""
-        note = [changed] if changed else []
+        path = self.home(path)
         source = ", ".join(code(one) for one in ([source] if isinstance(source, str) else source))
         to = self.where / path
         if any(part.is_symlink() for part in [to] + [p for p in to.parents if self.where in p.parents]):
             self.left.append((source, "Its place here, {}, is a link".format(code(path)), "Copy it by hand"))
+            return
+        if path in self.wrote:
+            self.left.append((source, "Another file that came has its name, {}".format(code(path)), "Copy it by hand"))
             return
         if to.exists():
             if to.is_file() and (same(to.read_bytes()) if same else
                                  to.read_bytes().replace(b"\r\n", b"\n") == data.replace(b"\r\n", b"\n")):
                 self.same.append((source, code(path)))
                 return
-            path += ".imported"
-            if (self.where / path).exists():
+            path = self.home(path + ".imported")
+            to = self.where / path
+            if to.exists() or to.is_symlink():
                 self.left.append((source, "Yours is different, and {} is there already".format(code(path)),
                                   "Copy it by hand"))
                 return
-            to = self.where / path
             self.beside.append((code(path[:-len(".imported")]), code(path), source))
+        elif changed:
+            self.changed.append((source, code(path), changed))
         else:
-            (self.changed if changed else self.carried).append((source, code(path)) + tuple(note))
+            self.carried.append((source, code(path)))
         to.parent.mkdir(parents=True, exist_ok=True)
         to.write_bytes(data)
         if run:
             to.chmod(to.stat().st_mode | 0o111)
+            self.runs.add(path)
         self.paths.append(path)
+        self.wrote[path] = data
+
+    def stage(self):
+        """Give git what was written. Refuse if it didn't take a file, and say where it stored one differently, as a
+        factory's own line-ending rules ask it to."""
+        code_, said = told("add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul", cwd=self.where,
+                           given=b"\0".join(os.fsencode(path) for path in self.paths))
+        if code_ != 0:
+            raise Refused("git add failed, so nothing was kept: {}".format(said))
+        held = {}
+        for line in git("ls-files", "-s", "-z", cwd=self.where)[1].split(b"\0"):
+            if line:
+                about, path = line.split(b"\t", 1)
+                held[os.fsdecode(path)] = about.split()[1].decode("ascii")
+        for path, data in self.wrote.items():
+            if path not in held:
+                raise Refused("git didn't take {}, so nothing was kept".format(code(path)))
+            sort = hashlib.sha256 if len(held[path]) == 64 else hashlib.sha1  # git's name for the bytes, not a safeguard
+            if sort(b"blob %d\0" % len(data) + data).hexdigest() == held[path]:
+                continue
+            why = "Its line endings are now this factory's" if git("cat-file", "blob", held[path], cwd=self.where)[1] == \
+                data.replace(b"\r\n", b"\n") else "This factory's git settings changed what's in it"
+            self.altered[path] = why
 
 
 SKIP = re.compile(r"(^|/)(__pycache__/.*|\.DS_Store|[^/]*\.pyc)$")  # never someone's work, and a .pyc runs unread
@@ -751,6 +841,8 @@ def skill_files(tree):
                     continue
                 if other != home:
                     stays[path] = "Another skill here has that name, {}".format(code(other))
+                elif path.lower().endswith("/.gitattributes"):
+                    stays[path] = "It would change how git stores your files"
                 elif SKIP.search(path):
                     stays[path] = "Made by a computer, not written"
                 elif (tree.folder / path).stat().st_size > MOST_BYTES:
@@ -773,8 +865,9 @@ def joined(*parts):
     return ". ".join(part for part in parts if part)
 
 
-def setting_rows(tree, used):
-    """A row for every setting in factory.yaml that wasn't used, the ones nobody has heard of among them."""
+def setting_rows(tree, used, leant):
+    """A row for every setting in factory.yaml that wasn't used, the ones nobody has heard of among them. leant is what
+    of the default harness was."""
     rows = []
 
     def row(place, what, instead, value=None):
@@ -786,7 +879,11 @@ def setting_rows(tree, used):
         what, instead = SETTINGS.get(key, ("Not a setting this knows", "Nothing here reads it"))
         if key in DEFAULTS_KEYS and isinstance(value, dict):
             for inner, held in value.items():
-                if "{}.{}".format(key, inner) not in used:
+                if inner == "harness" and leant and isinstance(held, dict):
+                    held = {part: one for part, one in held.items() if part not in leant}
+                    if held:
+                        row(key + ".harness", "The rest of it", "The loop has no place for it", held)
+                else:
                     row("{}.{}".format(key, inner), "A default for every worker", "The loop has no place for it", held)
         elif key == "blueprint" and isinstance(value, dict):
             stage_rows(tree, value, row)
@@ -838,7 +935,7 @@ def worker_row(tree, path, became):
     left = []
     for key, value in front.items():
         if key == "harness" and name in became and isinstance(value, dict):
-            left += ["harness." + inner for inner in value if inner not in ("type", "model")]
+            left += ["harness." + inner for inner in value if inner not in became[name]]
         else:
             left.append(key)
     parts = [", ".join(code(key, 60) for key in left)] if left else []
@@ -888,50 +985,55 @@ def secrets_in(value):
     return found
 
 
-QUIET = ("base", "tracker", "code_host", "fields", "ready_label", "blocked_label", "log_level")
+def leaves(value, place=""):
+    """(its place, itself) for every single value in loop.json's settings, an empty list or object among them."""
+    if isinstance(value, dict) and value:
+        return [one for key, inner in value.items() for one in leaves(inner, "{}.{}".format(place, key) if place else key)]
+    if isinstance(value, list) and value:
+        return [one for at, inner in enumerate(value, 1) for one in leaves(inner, "{} {}".format(place, at))]
+    return [(place, value)]
 
 
-def texts(value, place=""):
-    """(its place, itself) for every piece of text in loop.json's settings that could hold a command."""
-    if isinstance(value, str):
-        return [(place, value)] if value else []
-    if isinstance(value, dict):
-        return [one for key, inner in value.items() if place or key not in QUIET
-                for one in texts(inner, "{}.{}".format(place, key) if place else key)]
-    if isinstance(value, list):
-        return [one for at, inner in enumerate(value, 1) for one in texts(inner, "{} {}".format(place, at))]
-    return []
-
-
-def block(lines):
-    """lines word for word in a code block they can't close early."""
-    text = "\n".join("\n".join(shown(part) for part in line.split("\n")) for line in lines)
-    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`+", text)])
-    return [fence + "text", text, fence]
+def block(settings_):
+    """Each (place, value) on a line, word for word, in a code block they can't close early. A line that carries on is
+    marked, so text can't pass for another setting."""
+    lines = []
+    for place, value in settings_:
+        text = value if isinstance(value, str) and value.strip() else json.dumps(value)
+        lines.append("{}: {}".format(shown(place), "\n    | ".join(shown(line) for line in text.split("\n"))))
+    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`+", "\n".join(lines))])
+    return [fence + "text"] + lines + [fence]
 
 
 REPORT = "# What this import brought"
 
 
-def import_report(tree, got, wanted, exported, notes, selfreview):
+def import_report(tree, got, set_, exported, notes, selfreview):
     out = [REPORT, "",
            "From {}, version {}: {}.".format(code(tree.name), code(tree.version), READS[tree.version]), "",
            "## Before you merge", ""]
-    if wanted and any(path.startswith("loop.json") for path in got.paths):
-        aside = "loop.json.imported" in got.paths
-        out += ["**Commands.** `{}` {}. {}:".format(
+    if tree.secretive:
+        out += ["**A credential.** {} hold{} what looks like one. It isn't copied here. Tell whoever owns that "
+                "factory.".format(", ".join(code(path) for path in tree.secretive), "" if len(tree.secretive) > 1 else "s"), ""]
+    aside = [path for path in got.paths if path.lower() == "loop.json.imported"]
+    if set_ and (aside or "loop.json" in got.wrote):
+        out += ["**Settings and commands.** `{}` {}. {}:".format(
             "loop.json.imported" if aside else "loop.json",
             "came from an export, so someone else wrote what's in it" if exported else "was made from this factory's agents",
-            "You have a `loop.json`, so the loop won't read this one unless you copy it over. It would run"
-            if aside else "Once you merge, the loop runs"), ""]
-        out += block("{}: {}".format(shown(place).replace("\n", " "), text) for place, text in texts(wanted)) + [""]
+            "You have a `loop.json`, so the loop won't read this one unless you copy it over. It sets"
+            if aside else "Once you merge, the loop runs with these"), ""]
+        out += block(leaves(set_)) + [""]
+        if set_.get("test_command", True) in ("", None):
+            out += ["**No tests.** `test_command` is empty, so the loop would run none, and only the reviewer would check "
+                    "a change.", ""]
     skills = sorted({path.split("/")[1] for path in got.paths if path.startswith("skills/")})
-    more = [path for path in got.paths if path.startswith("skills/") and not path.endswith((".md", ".md.imported"))]
+    more = [path for path in got.paths if path.startswith("skills/")
+            and (path in got.runs or not path.endswith((".md", ".md.imported")))]
     if skills:
         out += ["**Skills.** Read every one. Each is an instruction to your agents that someone else wrote: {}.".format(
             ", ".join(code(name) for name in skills)), ""]
     if more:
-        out += ["These come with a skill and aren't instructions, so an agent could run them:", ""] + [
+        out += ["These come with a skill, and an agent could run them:", ""] + [
             "- " + code(path) for path in more] + [""]
     if got.beside:
         out += ["**Yours is different.** Your file stayed, and the one that came is beside it. Take what you want, then "
@@ -946,6 +1048,7 @@ def import_report(tree, got, wanted, exported, notes, selfreview):
                 "`skills/README.md`.", ""]
     for title, heads, rows in (("Carried", ("From", "To"), got.carried),
                                ("Changed on the way", ("From", "To", "What changed"), got.changed),
+                               ("Stored differently", ("File", "How"), [(code(p), why) for p, why in got.altered.items()]),
                                ("The same as yours already", ("From", "Yours"), got.same)):
         if rows:
             out += ["## " + title, ""] + table(heads, rows) + [""]
@@ -958,10 +1061,10 @@ def import_report(tree, got, wanted, exported, notes, selfreview):
     return "\n".join(out) + "\n"
 
 
-def told(*args, cwd):
-    """(exit code, what git said) for a step that never touches the remote."""
+def told(*args, cwd, given=b""):
+    """(exit code, what git said) for a step that never touches the remote. given is its input."""
     done = subprocess.run(["git"] + list(args), cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
+                          input=given, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
     return done.returncode, shown(done.stdout.decode("utf-8", "replace").strip()[-600:]).replace("\\u000a", "\n")
 
 
@@ -977,34 +1080,37 @@ def bring(root, folder, read, say=print):
     if git("rev-parse", "--verify", "--quiet", "HEAD^{commit}", cwd=root)[0] != 0:
         raise Refused("this factory has no commit yet. Make one, then run this again")
     skills, stays = skill_files(tree)
+    if sum((tree.folder / path).stat().st_size for _, path, _ in skills) > MOST_TOTAL:
+        raise Refused("its skills are over {} MB together".format(MOST_TOTAL // 1000000))
     files = {to: (tree.folder / path).read_bytes() for to, path, _ in skills}
     check_secrets(files)
+    code_, said = told("branch", "--no-track", branch, "HEAD", cwd=root)
+    if code_ != 0:
+        raise Refused("git couldn't make the branch {}: {}".format(branch, said))
+    kept = False
     with tempfile.TemporaryDirectory(prefix="sanvio-import-") as tmp:
         where = Path(tmp).resolve() / "checkout"
-        code_, said = told("worktree", "add", "-q", "-b", branch, str(where), "HEAD", cwd=root)
-        if code_ != 0:
-            git("worktree", "prune", cwd=root)
-            raise Refused("git couldn't make the branch {}: {}".format(branch, said))
-        kept = False
         try:
-            got = write_import(tree, where, skills, stays, files)
-            listed = Path(tmp) / "paths"
-            listed.write_bytes(b"\0".join(os.fsencode(path) for path in got.paths))
-            for args in (("add", "-f", "--pathspec-from-file=" + str(listed), "--pathspec-file-nul"),
-                         ("commit", "-q", "-m", "Import {}, from the Open Factory Spec".format(tree.slug))):
-                code_, said = told(*args, cwd=where)
-                if code_ != 0:
-                    raise Refused("git {} failed, so nothing was kept: {}".format(args[0], said))
+            code_, said = told("worktree", "add", "-q", str(where), branch, cwd=root)
+            if code_ != 0:
+                raise Refused("git couldn't make a checkout for the branch: {}".format(said))
+            got, have = write_import(tree, where, skills, stays, files)
+            if git("diff", "--cached", "--quiet", cwd=where)[0] == 0:
+                raise Refused("this factory has all of it already, so there's nothing to bring in")
+            code_, said = told("commit", "-q", "-m", "Import {}, from the Open Factory Spec".format(tree.slug), cwd=where)
+            if code_ != 0:
+                raise Refused("git commit failed, so nothing was kept: {}".format(said))
             kept = True
         finally:
             told("worktree", "remove", "--force", str(where), cwd=root)
             if not kept:
                 told("branch", "-D", branch, cwd=root)
-    tell(root, branch, tree, got, say)
+    tell(branch, tree, got, have, say)
     return branch
 
 
 def write_import(tree, where, skills, stays, files):
+    """(what was brought, staged and ready to commit, and the settings this factory's loop.json has)."""
     got, done = Brought(where), set()
     for to, path, who in skills:
         run = os.name != "nt" and bool((tree.folder / path).stat().st_mode & 0o100)
@@ -1012,54 +1118,51 @@ def write_import(tree, where, skills, stays, files):
                 run=run)
         done.add(path)
     used = {"schemaVersion", "name"}
-    kept = a_dict(tree.root.get("x-sanvio")).get("loop")
-    exported, selfreview, became, notes = isinstance(kept, dict), None, {}, []
+    ours = a_dict(tree.root.get("x-sanvio"))
+    exported, found = isinstance(ours.get("loop"), dict), None
     have = {}
     if (where / "loop.json").is_file():
         try:
             have = a_dict(json.loads((where / "loop.json").read_text(encoding="utf-8")))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise Refused("your loop.json can't be read, so it can't be compared")
     if exported:
-        used |= {"x-sanvio.loop", "x-sanvio.tests_run_by"}
-        wanted = kept
-        if not kept:
+        set_ = wanted = ours["loop"]
+        used |= {"x-sanvio.loop"} | ({"x-sanvio.tests_run_by"} if ours.get("tests_run_by") == "loop" else set())
+        if isinstance(wanted.get("base"), str) and wanted["base"].startswith("-"):
+            raise Refused("its loop.json names a branch that starts with a dash, which git would take as an option")
+        if not wanted:
             got.carried.append((code("x-sanvio.loop"), "Nothing: that factory used the defaults"))
     else:
-        found, became, notes, same = agents(tree)
-        selfreview = staffed(tree, REVIEWS, "review") if same else None
-        wanted = dict(have, **found) if found else {}
-        # The defaults were used if a worker that became a command left its tool or its model to them.
-        leant = any(not {"type", "model"} <= set(a_dict(a_dict(tree.workers.get(who)).get("harness"))) for who in became)
-        used |= {key + ".harness" for key in DEFAULTS_KEYS if leant and harness_all_used(tree.root.get(key))}
+        found = Agents(tree)
+        set_ = found.found
+        wanted = dict(have, **set_) if set_ else {}
     if wanted:
         try:
             data = (json.dumps(wanted, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
         except UnicodeEncodeError:
             raise Refused("its loop.json settings hold text that can't be written")
         check_secrets({"loop.json": data})
-        source = "x-sanvio.loop" if exported else [
-            "workers/{}/worker.md".format(name) if name else "workerDefaults" for name in became]
-        got.put("loop.json", data, source, same=lambda mine: json.dumps(have) == json.dumps(wanted),
+        got.put("loop.json", data, "x-sanvio.loop" if exported else found.sources(),
+                same=lambda mine: json.dumps(have) == json.dumps(wanted),
                 changed=None if exported else "The tool and model, in the skeleton's own command")
     for path, own in own_prompts().items():
         if exported and path in tree.files and (tree.folder / path).read_bytes() in own:
             got.same.append((code(path), "The loop's own prompt"))
             done.add(path)
-    got.left += setting_rows(tree, used) + file_rows(tree, done, became, stays)
-    report = import_report(tree, got, wanted, exported, notes, selfreview)
-    old = where / "IMPORT-REPORT.md"
+    got.left += setting_rows(tree, used, found.leant if found else ()) + file_rows(tree, done, found.used if found else {}, stays)
+    if got.paths:
+        got.stage()
+    report = import_report(tree, got, set_, exported, found.notes if found else [], self_reviewer(tree))
+    old = where / got.home("IMPORT-REPORT.md")
     if old.is_file() and not old.is_symlink() and old.read_bytes().startswith(REPORT.encode("utf-8")):
         old.unlink()  # an earlier import's, merged with it and still in git's history
     before = len(got.paths)
     got.put("IMPORT-REPORT.md", report.encode("utf-8", "replace"), "This import")
     if len(got.paths) == before:
         raise Refused("IMPORT-REPORT.md has no place to go here: move yours, then run this again")
-    return got
-
-
-def harness_all_used(defaults):
-    return set(a_dict(a_dict(defaults).get("harness"))) <= {"type", "model"}
+    got.stage()
+    return got, have
 
 
 def own_prompts():
@@ -1068,7 +1171,7 @@ def own_prompts():
     return {"stages/{}.md".format(name): [way[name].encode("utf-8") for way in ways] for name in ways[0]}
 
 
-def tell(root, branch, tree, got, say):
+def tell(branch, tree, got, have, say):
     say("Read {}, version {}. {} file{} written to the branch {}, and {} part{} not carried.".format(
         shown(tree.name), tree.version, len(got.paths), "" if len(got.paths) == 1 else "s", branch,
         len(got.left), "" if len(got.left) == 1 else "s"))
@@ -1076,9 +1179,8 @@ def tell(root, branch, tree, got, say):
     say("  git show {}:{}".format(branch, got.paths[-1]))
     say("Then, if you want it:")
     say("  git push -u origin {}".format(branch))
-    mine = settings(root)[0]
-    if mine.get("code_host", "github") == "github":
-        say("  gh pr create --base {} --head {} --fill".format(mine.get("base") or loop.DEFAULTS["base"], branch))
+    if have.get("code_host", "github") == "github":
+        say("  gh pr create --base {} --head {} --fill".format(have.get("base") or loop.DEFAULTS["base"], branch))
     else:
         say("  and open its pull request where your code is")
 
@@ -1110,14 +1212,21 @@ def main(argv=None):
     one = what.add_parser("import", help="Read an Open Factory Spec folder onto a branch of its own")
     one.add_argument("folder", help="The folder that holds its factory.yaml")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):  # a console that can't print a character shows a ? and carries on
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     try:
         if args.what == "export":
             export(ROOT, args.folder)
             return 0
-        yaml, code_ = with_yaml(argv)
+        folder = Path(args.folder).expanduser().resolve()
+        # From here on, not from the folder this was typed in, which may be the one being read: uv takes settings from
+        # the folder it starts in, and Windows looks for git and uv there first.
+        os.chdir(str(ROOT))
+        yaml, code_ = with_yaml(["import", str(folder)])
         if yaml is None:
             return code_
-        bring(ROOT, args.folder, reader(yaml))
+        bring(ROOT, folder, reader(yaml))
     except (Refused, OSError) as why:
         print("open-factory: {}".format(why), file=sys.stderr)
         return 1
