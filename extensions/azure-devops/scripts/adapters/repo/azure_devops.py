@@ -693,8 +693,11 @@ class Tracker(AzureSide, adapters_repo.Tracker):
                 break
         else:
             raise AdapterError(action, NAME, "it has more comments than this reads")
-        where = self.client.repo
-        return dict(self.as_item(raw), url="{}/{}/{}/_workitems/edit/{}".format(
+        where, refused = self.client.repo, {}
+        if hides_text((raw.get("fields") or {}).get("System.Description")):
+            refused = {"refused": "Its description holds text the work item's page doesn't show, so the loop won't take "
+                                  "it. Edit the description to take that out first."}
+        return dict(self.as_item(raw), **refused, url="{}/{}/{}/_workitems/edit/{}".format(
             BASE, quote(where.organisation, safe=""), quote(where.project, safe=""), number), comments=[
                 {"author": (c.get("createdBy") or {}).get("displayName") or "", "at": c.get("createdDate") or "",
                  "body": markdown_of(c.get("text"))} for c in said])

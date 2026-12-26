@@ -9,8 +9,9 @@ asks the tracker what's ready and what's blocked, and the code host whether the 
 once a minute at most.
 
 It can do four things, each only after a yes to a message that says what will happen: put an issue on the loop, try a
-blocked one again, start a loop and stop one. Both of the first show the issue's whole text, and a yes counts for that
-text only. It never comments, merges or edits, and nothing it reads can press a button.
+blocked one again, start a loop and stop one. Both of the first show the issue's whole text, and label nothing when it
+changed before the yes. The loop reads the issue again when it takes it, so a later edit still counts. It
+never comments, merges or edits, and nothing it reads can press a button.
 
 The page is served on 127.0.0.1 only, and each request needs the key made when this started. Everything it shows from
 an issue, an agent or a file is shown as plain text. docs/monitor.md has more.
@@ -22,13 +23,17 @@ https://github.com/SanvioLabs/sanvio-factory-skeleton.
 import argparse
 import hmac
 import json
+import os
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import unicodedata
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,14 +51,17 @@ COLUMNS = ("waiting", "planning", "building", "checking", "you", "done")
 ASK_EVERY = 60  # seconds between two looks at the tracker and the code host
 ISSUE_KEPT = 60  # seconds one issue's text is kept, so opening a card twice asks once
 ASK_SECONDS = 30  # how long one question may take
+ASK_AT_MOST = 120  # seconds a look goes on for once a question has failed
 SHOWN = 200000  # characters of one file a card shows
 ACTIONS = ("label", "start", "stop")  # all a page may ask for. label is for a new issue and a blocked one
 OFFER_SECONDS = 1800  # how long a message waits for its yes: long enough to read a long issue
 OFFERS = 50  # messages kept waiting at once, the newest
 DRY_RUN_SECONDS = 90
-# Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see.
-UNSEEN = re.compile("[\u00ad\u034f\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0"
-                    "\U000e0000-\U000e0fff]")
+# Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see. A tab, a
+# line's end, an emoji's own joiners and those some scripts need are left alone: marked() decides.
+UNSEEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+                    "\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3"
+                    "\U0001d173-\U0001d17a\U000e0000-\U000e0fff]|\r(?!\n)")
 # What a card opens from .loop/issue-<N>/, and nothing else there: title, file, whether its end matters most.
 FILES = (("Plan", "plan.md", False), ("Tests", "test-output.txt", True), ("Review", "review.md", False),
          ("Changes", "diff.patch", False), ("The issue, as the loop read it", "ticket.md", False))
@@ -115,15 +123,46 @@ def apart():
     return group
 
 
+def unseen(found):
+    """Whether this match hides anything. An emoji's joiner and the mark that colours it don't, nor does a joiner
+    between two letters of a script that needs one, such as Persian."""
+    before, after = found.string[:found.start()][-1:], found.string[found.end():found.end() + 1]
+    kinds = [unicodedata.category(c) if c else "" for c in (before, after)]
+    if found.group() in "\ufe0e\ufe0f":
+        return kinds[0][:1] not in ("S", "P", "N")
+    if found.group() in "\u200c\u200d":
+        emoji = kinds[1][:1] == "S" and (kinds[0][:1] == "S" or before == "\ufe0f")
+        return not emoji and not all(kind[:1] in ("L", "M") and c > "\u05ff" for kind, c in zip(kinds, (before, after)))
+    return True
+
+
+def marked(text):
+    """(text with each character nobody can see written as [U+202E] and the like, how many there were)."""
+    hits = []
+
+    def show(found):
+        if not unseen(found):
+            return found.group()
+        hits.append(found)
+        return "[U+{:04X}]".format(ord(found.group()))
+    return UNSEEN.sub(show, text), len(hits)
+
+
 def message(title, *says, **more):
     """What a person is shown: a title, paragraphs, and with a code, the button that says yes to it."""
-    return dict({"title": title, "says": [line for line in says if line]}, **more)
+    return dict({"title": marked(title)[0], "says": [marked(line)[0] for line in says if line]}, **more)
 
 
 def as_text(found):
     """An issue's text and every comment, as written."""
     return "\n\n---\n\n".join([found["body"].strip() or "(no text)"] + [
         "{} on {}:\n{}".format(c["author"] or "Someone", c["at"][:10], c["body"].strip()) for c in found["comments"]])
+
+
+def spoken():
+    """This process's environment, for a loop whose words are read back: Windows would print them in a code page of its
+    own, and stop at an emoji."""
+    return dict(os.environ, PYTHONIOENCODING="utf-8")
 
 
 def asker(folder):
@@ -174,7 +213,7 @@ def rows_of(status):
     found, rows = set(), status.get("issues")
     for row in rows if isinstance(rows, list) else []:
         number = number_of(row.get("number")) if isinstance(row, dict) else None
-        if number and number not in found:
+        if number and number not in found and all(isinstance(row.get(k), (str, type(None))) for k in ("state", "step")):
             found.add(number)
             yield number, row
 
@@ -185,6 +224,12 @@ def queue_of(status):
             if isinstance(q, dict) and number_of(q.get("number"))}
 
 
+def queue_newer(status, seen, shift=0.0):
+    """Whether the loop's queue is from after the tracker's own list. `queued` is when it was read; a loop from before
+    it was written says only when it last wrote anything."""
+    return seen.ready is None or not newer(seen.ready_at, moment(status.get("queued") or status.get("updated"), shift))
+
+
 def pr_state(row, seen):
     """merged, closed or open, or None when nobody has said."""
     recorded = row.get("recorded")
@@ -193,12 +238,13 @@ def pr_state(row, seen):
     return seen.prs.get(row.get("pr")) if isinstance(row.get("pr"), str) else None
 
 
-def place(number, row, running, queue, seen, shift=0.0):
+def place(number, row, running, queue, seen, shift=0.0, latest=False):
     """(column, kind, what to say about it) for one issue. Every issue gets exactly one column, from here alone.
 
-    The order matters. An issue being worked on is still in the queue, so that's asked first. An issue back in the
-    queue is Waiting whatever its older row says. The tracker's answer counts only when it was asked for after the
-    loop last wrote the row, or an issue that has just stopped would jump back for a minute."""
+    latest is whether the queue is newer than the tracker's list. The order matters. An issue being worked on is still
+    in the queue, so that's asked first. An issue back in the queue is Waiting whatever its older row says. The
+    tracker's answer counts only when it was asked for after the loop last wrote the row, or an issue that has just
+    stopped would jump back for a minute."""
     state, step = row.get("state"), STEPS.get(row.get("step"), "planning")
     at = moment(row.get("updated"), shift)
     if state == "working" and running:
@@ -207,7 +253,10 @@ def place(number, row, running, queue, seen, shift=0.0):
         return step, "unsure", "This is the last thing its loop wrote."
     ready_known = seen.ready is not None and newer(seen.ready_at, at)
     blocked_known = seen.blocked is not None and newer(seen.blocked_at, at)
-    if number in (seen.ready if ready_known else queue):
+    waits = seen.ready if ready_known and not latest else queue
+    # A sub-issue carries no ready label of its own: the loop goes on with it while its epic does.
+    unfinished = state in ("working", "interrupted", "stopped")
+    if number in waits or (unfinished and row.get("epic") in waits and not (blocked_known and number in seen.blocked)):
         why = {"working": "Its last run ended part way. The loop takes it up again.",
                "interrupted": "Its last run ended part way. The loop takes it up again.",
                "stopped": "Stopped part way. The loop takes it up again."}.get(state, "")
@@ -242,9 +291,8 @@ def to_place(status, running, seen, shift=0.0):
     for number, row in rows_of(status):
         found.append((number, str(row.get("title") or ""), row))
     known = {number for number, _, _ in found}
-    # The queue is from when the loop last looked. The tracker's list replaces it once it's the newer of the two.
-    fresh = seen.ready is not None and newer(seen.ready_at, moment(status.get("updated"), shift))
-    waiting = {**({} if fresh else queue), **(seen.ready or {})}
+    # The newer of the two lists of what's ready: the loop's, from when it last looked, or the tracker's.
+    waiting = {**(queue if queue_newer(status, seen, shift) else {}), **(seen.ready or {})}
     for number, title in sorted(waiting.items()):
         if number not in known:
             found.append((number, title, {}))
@@ -257,7 +305,7 @@ def to_place(status, running, seen, shift=0.0):
 
 def card(number, title, row, running, status, seen, now, shift=0.0):
     """One issue as the page shows it, its times and money already in words."""
-    column, kind, why = place(number, row, running, queue_of(status), seen, shift)
+    column, kind, why = place(number, row, running, queue_of(status), seen, shift, queue_newer(status, seen, shift))
     on = column in STEPS.values()
     facts, started, at = [], moment(row.get("started"), shift), moment(row.get("updated"), shift)
     if column != "waiting":
@@ -277,7 +325,8 @@ def card(number, title, row, running, status, seen, now, shift=0.0):
     tag = {"pr": "Review its pull request", "blocked": "Blocked", "off": "Not on the loop", "merged": "Merged",
            "closed": "Pull request closed, not merged", "skipped": "Issue closed", "unsure": "May have stopped"}.get(kind, "")
     # A requeued issue's link is to its last run's pull request, so it's left off.
-    return {"number": number, "title": title or "(no title)", "column": column, "kind": kind, "tag": tag, "why": why,
+    return {"number": number, "title": marked(title)[0] or "(no title)", "column": column, "kind": kind, "tag": tag,
+            "why": marked(why)[0],
             "facts": ", ".join(facts), "pr": web_link(row.get("pr")) if column in ("you", "done") else None}
 
 
@@ -290,8 +339,6 @@ class Repo:
         self.key, self.name, self.root, self.dir = key, name, Path(root), Path(folder)
         self.home = Path(home or root)  # the factory, whose scripts run every loop
         self.cfg, self.command, self.problem = cfg, command, problem
-        self.acting = threading.Lock()  # around one yes
-        self.trying = False  # a dry run of this page's own is under way
         self.lock = threading.Lock()  # around what a request and the asking thread both change
         self.status, self.shift, self.wrote = {}, 0.0, None
         self.read_at = None  # when status.json was last read whole
@@ -315,6 +362,8 @@ class Repo:
         """Read status.json. One that can't be read leaves the last one, and says so."""
         path = self.dir / "status.json"
         try:
+            if path.is_symlink():  # the loop writes a file of its own, so this is someone else's
+                raise OSError
             wrote = path.stat().st_mtime
             found = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(found, dict):
@@ -365,31 +414,52 @@ class Repo:
     def ask_tracker(self):
         at = time.time()
         self.me = self.me or self.tracker.me()
-        ready = {i["number"]: str(i["title"]) for i in loop.ready(self.tracker.ready(), self.me, self.cfg)}
+        listed = self.tracker.ready()
+        ready = {i["number"]: str(i["title"]) for i in loop.ready(listed, self.me, self.cfg)}
+        # One the adapter says is blocked while the tracker doesn't yet: the loop will mark it when it looks.
+        held = {i["number"]: str(i["title"]) for i in listed if adapters.repo.has_marker(i, self.cfg, "blocked_label")}
         with self.lock:
             self.seen.ready, self.seen.ready_at = ready, at
         at = time.time()
-        blocked = {i["number"]: str(i["title"]) for i in self.tracker.blocked()}
+        blocked = {**held, **{i["number"]: str(i["title"]) for i in self.tracker.blocked()}}
         with self.lock:
             self.seen.blocked, self.seen.blocked_at = blocked, at
-        # An issue the loop left part way, and that neither list has, was closed or taken off the loop by a person.
-        for number, row in rows_of(self.status):
-            if row.get("state") in ("pr", "merged", "closed", "skipped") or number in ready or number in blocked:
-                continue
-            if row.get("state") == "working" and loop.running(self.dir) is not False:
-                continue
+        self.good["tracker"] = time.time()
+
+        def state(number):
             at = time.time()
-            state = self.tracker.state(number)
+            said = self.tracker.state(number)
             with self.lock:
-                self.seen.states[number] = (state, at)
+                self.seen.states[number] = (said, at)
+        # An issue the loop left part way, and that neither list has, was closed or taken off the loop by a person.
+        self.each("tracker", state, [
+            number for number, row in rows_of(self.status)
+            if row.get("state") not in ("pr", "merged", "closed", "skipped") and number not in ready
+            and number not in blocked and not (row.get("state") == "working" and loop.running(self.dir) is not False)])
+
+    def each(self, side, ask, things):
+        """Ask about each thing. One that can't be answered, such as a deleted issue, doesn't cost the rest theirs."""
+        failed, began = None, time.monotonic()
+        for thing in things:
+            try:
+                ask(thing)
+                self.good[side] = time.time()
+            except adapters.AdapterError as err:
+                failed = failed or err
+            if failed and time.monotonic() - began > ASK_AT_MOST:
+                break
+        if failed:
+            raise failed
 
     def ask_code_host(self):
         links = [row["pr"] for _, row in rows_of(self.status) if row.get("state") == "pr" and web_link(row.get("pr"))
                  and pr_state(row, self.seen) not in ("merged", "closed")]
-        for link in links:
-            state = self.code_host.pr_state(link)[0]
+
+        def state(link):
+            said = self.code_host.pr_state(link)[0]
             with self.lock:
-                self.seen.prs[link] = state
+                self.seen.prs[link] = said
+        self.each("code_host", state, links)
 
     def loop_says(self, running, cards, now):
         """One sentence on the loop, and a command to type where the page can't offer a button."""
@@ -420,8 +490,7 @@ class Repo:
     def view(self):
         self.read()
         self.ask()
-        # A dry run holds the loop's own lock, so while this page's is under way that lock isn't a loop.
-        running, now = False if self.trying else loop.running(self.dir), time.time()
+        running, now = loop.running(self.dir), time.time()
         with self.lock:
             cards = [card(number, title, row, running, self.status, self.seen, now, self.shift)
                      for number, title, row in to_place(self.status, running, self.seen, self.shift)]
@@ -450,7 +519,8 @@ class Repo:
             if len(text) > SHOWN:
                 text = "(only the last part is shown)\n" + text[-SHOWN:] if tail else \
                     text[:SHOWN] + "\n(only the first part is shown)"
-            found.append({"title": title, "text": text})
+            # Test output is left as it is: its colours are such characters.
+            found.append({"title": title, "text": text if tail else marked(text)[0]})
         return found
 
     def issue(self, number):
@@ -468,7 +538,10 @@ class Repo:
             return {"problem": "The tracker failed ({}).".format(type(err).__name__)}
         if found is None:
             return {"problem": "This factory's tracker can't give one issue's text yet."}
-        answer = {"text": as_text(found)[:SHOWN], "url": web_link(found.get("url"))}
+        text = as_text(found)
+        if len(text) > SHOWN:
+            text = text[:SHOWN] + "\n(only the first part is shown)"
+        answer = {"text": marked(text)[0], "url": web_link(found.get("url"))}
         self.texts[number] = (time.monotonic(), answer)
         return answer
 
@@ -480,12 +553,17 @@ class Repo:
         found = self.tracker.item(number)
         if found is None:
             raise adapters.AdapterError("read #{}: this factory's tracker can't show one issue whole".format(number))
-        if self.cfg.get("fields"):  # the loop hands these to its agents as part of the ticket
-            found = dict(found, body=loop.with_fields(found["body"], self.tracker.fields(number), self.cfg["fields"]))
-        return found, [kid for kid in self.tracker.children(number) if kid["state"] == "open"]
+        def as_worked(one):
+            """With the fields the loop hands its agents as part of the ticket."""
+            if not self.cfg.get("fields"):
+                return one
+            return dict(one, body=loop.with_fields(one["body"], self.tracker.fields(one["number"]), self.cfg["fields"]))
+        return as_worked(found), [as_worked(kid) for kid in self.tracker.children(number) if kid["state"] == "open"]
 
     def offer_label(self, number, changed=False):
         name = "#{}".format(number)
+        if self.labeller is None:  # its settings can have broken since the page offered this
+            return message("{} can't be read".format(name), self.problem, "Nothing was changed."), None
         try:
             found, kids = self.whole(number)
             self.me = self.me or self.tracker.me()
@@ -500,6 +578,8 @@ class Repo:
             return message(title, "The loop is working on it, or was when it last wrote.", nothing), None
         if adapters.repo.has_marker(found, self.cfg, "ready_label") and not blocked:
             return message(title, "It's on the loop already.", self.idle(state), nothing), None
+        if found.get("refused"):
+            return message(title, found["refused"], nothing), None
         text = as_text(found) + "".join("\n\n=== Sub-issue #{}: {} ===\n\n{}".format(
             kid["number"], kid["title"], kid["body"].strip() or "(no text)") for kid in kids)
         says = ["It changed since you read it, so nothing was labelled. This is how it reads now."] if changed else []
@@ -508,14 +588,17 @@ class Repo:
             says.append("It stopped because: " + why if why else
                         "The reason it stopped isn't on this machine. Its comments, below, may say.")
             says.append("If it still says the same, it will probably stop again. Edit it first if it needs fixing.")
-        says.append("Read it first: an agent follows this text with nobody watching.")
-        hidden, unseen = text.count("<!--"), len(UNSEEN.findall(found["title"] + text))
+        says.append("Read it first: an agent follows this text with nobody watching. The loop reads it again when it "
+                    "takes it, so an edit made after your yes counts too.")
+        shown, dark = marked(text)
+        hidden, dark = text.count("<!--"), dark + marked(found["title"])[1]
         if hidden:
             says.append("It has {} its own page doesn't show, in the text below after <!--. An agent reads {}.".format(
                 count(hidden, "hidden comment"), "it" if hidden == 1 else "them"))
-        if unseen:
-            says.append("It has {} that can't be seen. The text below shows where, such as [U+202E].".format(
-                count(unseen, "character")))
+        if dark:
+            says.append("It has {} that can't be seen, shown here as [U+202E] and the like.".format(count(dark, "character")))
+        if found["comments"]:
+            says.append("Its own text comes first below, then {}.".format(count(len(found["comments"]), "comment")))
         if kids:
             says.append("It has {}. The loop works those one at a time, not this issue, so their text is below too, "
                         "without their comments.".format(count(len(kids), "open sub-issue")))
@@ -524,9 +607,8 @@ class Repo:
                 " and ".join(found["assignees"])))
         if row.get("state") == "pr" and pr_state(row, self.seen) not in ("merged", "closed"):
             says.append("Its last pull request is still open, so the loop waits until that's merged or closed.")
-        shown = UNSEEN.sub(lambda c: "[U+{:04X}]".format(ord(c.group())), text)
         yes = "Yes, try it again" if blocked else "Yes, put it on the loop"
-        return message(UNSEEN.sub("", title), *says, text=shown, yes=yes), json.dumps([found, kids], sort_keys=True)
+        return message(title, *says, text=shown, yes=yes), json.dumps([found, kids], sort_keys=True)
 
     def do_label(self, number, read):
         offer, now = self.offer_label(number, changed=True)
@@ -557,27 +639,27 @@ class Repo:
 
     def would_take(self):
         """(what the loop would take first, None), or (None, why it can't start), from the loop's own dry run."""
-        self.trying = True
         try:
             done = subprocess.run(self.argv("run", "--dry-run"), cwd=str(self.home), capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=DRY_RUN_SECONDS, stdin=subprocess.DEVNULL,
-                                  **quiet())
+                                  env=spoken(), **quiet())
         except (OSError, subprocess.TimeoutExpired):
             return None, "The loop's dry run didn't finish, so the page can't say what it would take."
-        finally:
-            self.trying = False
         lines = done.stdout.splitlines()
         for line in lines:
             found = re.match(r'^\S+ INFO #(\d+) DISCOVER would pick "(.*)"$', line)
             if found:
                 return "It takes #{} first, \"{}\", then every other issue that's ready.".format(*found.groups()), None
-        why = [re.sub(r"^(?:-|#\d+) ", "", line.split(" ERROR ", 1)[1]) for line in lines if re.match(r"^\S+ ERROR ", line)] or done.stderr.splitlines()
+        why = [found.group(1) for found in (re.match(r"^\S+ ERROR (?:-|#\d+) (.*)$", line) for line in lines) if found] \
+            or done.stderr.splitlines()
         if why or done.returncode:
             return None, (why[-1][:300] if why else "It can't start. Run ./factory check to see why.")
-        return "Nothing is ready now, so it looks again every {} seconds until something is.".format(
+        held = [found.group(1) for found in (re.match(r"^\S+ \w+ (?:-|#\d+) WAIT (.*)$", line) for line in lines) if found]
+        return "{}. It looks again every {} seconds.".format(
+            "It would take nothing yet: " + "; ".join(held[:3]) if held else "Nothing is ready now",
             self.cfg.get("poll_seconds")), None
 
-    def offer_start(self, _number=None):
+    def offer_start(self, _number=None, changed=False):
         running, title = loop.running(self.dir), "Start the loop on {}?".format(self.name)
         if running is not False:
             return message(title, "It's running already." if running else
@@ -587,24 +669,27 @@ class Repo:
         takes, why = self.would_take()
         if why:
             return message("The loop on {} can't start".format(self.name), why), None
-        return message(title, takes, "It uses your model account, and keeps going until you stop it, even with this page "
-                                     "closed.", yes="Yes, start it"), "start"
+        return message(title, "This changed since you read it, so nothing was started." if changed else "", takes, "It uses your model account, and keeps going until you stop it, even with this page "
+                                     "closed.", yes="Yes, start it"), takes
 
-    def do_start(self, _number, _read):
-        if loop.running(self.dir) is not False:
-            return self.offer_start()
-        self.dir.mkdir(parents=True, exist_ok=True)
-        with open(self.dir / "monitor-run.txt", "w", encoding="utf-8") as out:
-            try:
+    def do_start(self, _number, read):
+        offer, now = self.offer_start(changed=True)
+        if now != read:  # it runs already, can't, or would take another issue first
+            return offer, now
+        said = self.dir / "monitor-run.txt"
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            said.unlink(missing_ok=True)  # a new file, so a link put there isn't written through
+            with open(said, "x", encoding="utf-8") as out:
                 proc = subprocess.Popen(self.argv("run"), cwd=str(self.home), stdin=subprocess.DEVNULL, stdout=out,
-                                        stderr=subprocess.STDOUT, **apart())
-            except OSError as err:
-                return message("The loop on {} didn't start".format(self.name), type(err).__name__), None
+                                        stderr=subprocess.STDOUT, env=spoken(), **apart())
+        except OSError as err:
+            return message("The loop on {} didn't start".format(self.name), type(err).__name__), None
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             threading.Thread(target=proc.wait, daemon=True).start()  # collected when it ends, so its pid isn't kept
-            return message("The loop on {} is running".format(self.name), done=True), None
+            return message("The loop on {} was started".format(self.name), done=True), None
         said, _ = read_plain(self.dir, self.dir, "monitor-run.txt")
         return message("The loop on {} ended as soon as it started".format(self.name),
                        (said or "").strip()[-600:] or "It said nothing."), None
@@ -655,6 +740,7 @@ class Monitor:
         self.root = Path(root or ROOT)
         self.lock = threading.Lock()
         self.known, self.repos = None, []
+        self.acting = {}  # {repo's key: a lock around one yes}, here since a changed setting makes a new Repo
         self.offers = {}  # {code: (repo's key, action, number, what was read, when)}, each good for one yes
 
     def projects(self):
@@ -738,11 +824,12 @@ class Monitor:
         """Do what one message offered, once. What it says next can be another offer, when things have changed."""
         with self.lock:
             key, action, number, read, at = self.offers.pop(code, (None, None, None, None, 0.0))
+            acting = self.acting.setdefault(key, threading.Lock())
         repo = self.repo(key) if key is not None else None
         if repo is None or time.monotonic() - at > OFFER_SECONDS:
             return message("That question isn't open any more", "Nothing was changed. Ask again.")
-        repo.read()
-        with repo.acting:  # one at a time, so two yeses to Start can't both find nothing running
+        with acting:  # one at a time, so two yeses to Start can't both find nothing running
+            repo.read()
             return self.offer(repo, action, number, *getattr(repo, "do_" + action)(number, read))
 
 
@@ -751,6 +838,7 @@ class Monitor:
 
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "monitor", ""
+    timeout = 10  # seconds a request may take to arrive, so one that never does isn't held open
 
     def log_message(self, *args):
         """Nothing: who looked, and at what, isn't written down."""
@@ -854,6 +942,17 @@ def too_old():
             "factory, then run it again")
 
 
+def open_browser(address):
+    """Open the page through a file only this account can read, and give back its folder. A command line is there for
+    everyone on this machine to see, and the address has the key in it."""
+    folder = Path(tempfile.mkdtemp(prefix="factory-monitor-"))
+    page = folder / "open.html"
+    page.write_text('<!doctype html><meta charset="utf-8"><title>Factory monitor</title><script>location.replace({});'
+                    '</script>'.format(json.dumps(address)), encoding="utf-8")
+    webbrowser.open(page.as_uri())
+    return folder
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--no-open", action="store_true", help="print the address and leave the browser alone")
@@ -873,14 +972,20 @@ def main(argv=None):
         return 1
     print("The monitor is at {}\nKeep that address to yourself: it shows your issues and code, and can start "
           "the loop. Ctrl-C ends this; a loop it started keeps going.".format(server.address()), flush=True)
-    if not args.no_open:
-        webbrowser.open(server.address())
+    folder = None
     try:
+        if not args.no_open:
+            folder = open_browser(server.address())
+            tidy = threading.Timer(60, shutil.rmtree, (folder,), {"ignore_errors": True})  # long after it's been read
+            tidy.daemon = True
+            tidy.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     return 0
 
 

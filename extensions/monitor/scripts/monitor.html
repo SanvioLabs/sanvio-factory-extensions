@@ -247,6 +247,10 @@ async function answer(mine, back, asked) {
     now.sent = true;
     answer(now, back, get("/api/yes", {code: said.code}));
   }) : null;
+  if (yes) {  // it can appear right under a click meant for the button that was there
+    yes.disabled = true;
+    setTimeout(() => { if (!now.sent) yes.disabled = false; }, 600);
+  }
   const now = open(back, said.title, ...said.says.map(text => el("p", "", text)),
     ...(said.text ? region("The issue, exactly as written", said.text, "read") : []),
     el("div", "acts", ...(yes ? [yes] : []), shut(yes ? "Not now" : "Close")));

@@ -11,6 +11,8 @@ import io
 import json
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -155,13 +157,30 @@ class Columns(unittest.TestCase):
         self.assertEqual(set(cards(found, said=seen([5, 6], []))), {5, 6})
         self.assertEqual(set(cards(found, said=seen([6], [], at=time.time() - 3600))), {4, 5, 6})
 
+    def test_the_newer_of_the_queue_and_the_trackers_list_says_what_waits(self):
+        old = seen([5], [], at=time.time() - 3600)
+        found = status(row(9, "merged", pr=PR, updated=ago(120)), queue=[5, 8, 9])
+        self.assertEqual({n: c["column"] for n, c in cards(found, said=old).items()}, {5: "waiting", 8: "waiting", 9: "waiting"})
+        # The loop wrote just now, about something else, but read its queue before #8 lost its label.
+        found = dict(status(queue=[5, 8]), updated=ago(0), queued=ago(30))
+        self.assertEqual(set(cards(found, said=seen([5], [], at=time.time() - 600))), {5})
+
+    def test_column_for_a_stopped_sub_issue_is_waiting_while_its_epic_is_on_the_loop(self):
+        for state in ("stopped", "interrupted", "working"):
+            found = status(row(50, state, epic=47))
+            with self.subTest(state):
+                self.assertEqual(self.column(found, 50, running=False, said=seen([47], []))[0], "waiting")
+                self.assertEqual(self.column(found, 50, running=False, said=seen([], []))[0], "you")
+        self.assertEqual(self.column(status(row(50, "blocked", epic=47)), 50, said=seen([47], [50])), ("you", "blocked"))
+
     def test_a_malformed_status_loses_no_other_card(self):
-        for bad in (None, 3, "x", {}, {"number": "4"}, {"number": True}, {"number": -1}):
+        for bad in (None, 3, "x", {}, {"number": "4"}, {"number": True}, {"number": -1}, {"number": 4, "step": []},
+                    {"number": 4, "state": {}}):
             found = status(row(7, "blocked", note=None, round="x", minutes="y", cost_usd={}, updated=3, started=[], pr=4))
             found["issues"].insert(0, bad)
             found["queue"] = [bad, {"number": 8, "title": None}]
             with self.subTest(bad=bad):
-                self.assertEqual({n: c["column"] for n, c in cards(found).items()}, {7: "you", 8: "waiting"})
+                self.assertEqual({n: c["column"] for n, c in cards(found).items() if n != 4}, {7: "you", 8: "waiting"})
         self.assertEqual(cards({"queue": 3, "issues": "x"}), {})
 
     def test_a_card_says_its_round_time_and_cost(self):
@@ -186,6 +205,7 @@ class Tracker:
     def __init__(self):
         self.asked, self.down = [], False
         self.waiting, self.stuck, self.states, self.prs, self.text = [], [], {}, {}, "Try once more."
+        self.name = "Add a retry"
         self.who, self.kids, self.marked, self.comment_text = [], [], [], "Yes."
 
     def answer(self, what, found):
@@ -217,7 +237,7 @@ class Tracker:
     def item(self, number):
         labels = [label for label, on in (("loop-ready", self.waiting), ("loop-blocked", self.stuck)) if number in on]
         return self.answer("item {}".format(number), {
-            "number": number, "title": "Add a retry", "body": self.text, "url": "https://x.test/1", "markers": labels,
+            "number": number, "title": self.name, "body": self.text, "url": "https://x.test/1", "markers": labels,
             "assignees": list(self.who), "state": self.states.get(number, "open"),
             "comments": [{"author": "kim", "at": "2026-12-26T09:00:00Z", "body": self.comment_text}]})
 
@@ -279,6 +299,38 @@ class Files(unittest.TestCase):
 @needs_core
 class Unread(Files):
     """AC-002: what can't be read keeps the last cards, and says so with the time of the last good read."""
+
+    def test_unread_one_issue_or_pull_request_costs_no_other_its_answer(self):
+        self.write(status(row(9, "pr", pr=PR), row(4, "pr", pr=PR[:-1] + "4"), row(30, "stopped"), row(31, "stopped")))
+
+        def gone(kind, good):
+            def ask(thing):
+                if thing in (PR, 30):
+                    raise adapters.AdapterError("read {}".format(kind), "github", "HTTP 404")
+                return good
+            return ask
+        self.tracker.pr_state, self.tracker.state = gone("a pull request", ("merged", "", None)), gone("an issue", "closed")
+        about, found = self.look(self.repo())
+        columns = {c["number"]: c["column"] for c in found}
+        self.assertEqual((columns[9], columns[4], columns[31]), ("you", "done", "done"))
+        self.assertEqual([p.split(". Last read")[1] for p in about["problems"]], [" less than a minute ago."] * 2)
+
+    def test_unread_nothing_when_the_adapter_holds_an_item_back(self):
+        """Azure Boards' lists one that hides text as blocked, before the loop has marked it."""
+        self.write(status())
+        self.tracker.ready = lambda: [dict(item, markers=["loop-ready", "loop-blocked"]) for item in Tracker.items([5])]
+        self.assertEqual([(c["number"], c["column"]) for c in self.look(self.repo())[1]], [(5, "you")])
+
+    def test_unread_status_that_is_a_link(self):
+        other = self.root / "other.json"
+        other.write_text(json.dumps(status(queue=[5])))
+        try:
+            (self.dir / "status.json").symlink_to(other)
+        except OSError:
+            self.skipTest("no links here")
+        about, found = self.look(self.repo())
+        self.assertEqual(found, [])
+        self.assertIn("can't be read", about["problems"][0])
 
     def test_unread_tracker_keeps_the_cards_and_recovers(self):
         self.write(status(queue=[]))
@@ -584,7 +636,7 @@ here = Path(__file__).resolve().parent.parent
 with open(here / "calls.txt", "a") as out:
     out.write(" ".join([Path(__file__).name] + sys.argv[1:]) + "\\n")
 if "--dry-run" in sys.argv:
-    print((here / "ready.txt").read_text())
+    print((here / "ready.txt").read_text(encoding="utf-8"))
 elif sys.argv[1] == "run":
     code = (here / "exit.txt").read_text()
     time.sleep(3) if code == "0" else sys.exit("why it ended")
@@ -608,7 +660,7 @@ elif sys.argv[1] == "run":
         self.addCleanup(looked.stop)
 
     def ready(self, line):
-        (self.root / "ready.txt").write_text(line)
+        (self.root / "ready.txt").write_text(line, encoding="utf-8")
 
     def calls(self):
         path = self.root / "calls.txt"
@@ -685,8 +737,15 @@ class Labels(Acting):
         self.assertIn("ab[U+202E]cd[U+200B]", said["text"])
         self.tracker.text, self.tracker.comment_text = "a\u00adb\U000e0101c\ufe01", "Yes."
         self.assertIn("a[U+00AD]b[U+E0101]c[U+FE01]", self.page.ask(".", "label", 47)["text"])
+        said = self.page.ask(".", "label", 47)
+        self.assertFalse(any("hidden" in line for line in said["says"]))
+        self.tracker.name = "Add \u202ea retry"
+        said = self.page.ask(".", "label", 47)
+        self.assertEqual(said["title"], "#47 Add [U+202E]a retry")
+        self.assertTrue(any("4 characters that can't be seen" in line for line in said["says"]), said["says"])
+        self.tracker.name = "Add a retry"
         self.tracker.text, self.tracker.comment_text = "Plain \u2714\ufe0f \u00e9 \U0001f469\u200d\U0001f4bb", "Yes."
-        self.assertEqual(len(self.page.ask(".", "label", 47)["says"]), 1)
+        self.assertEqual(len(self.page.ask(".", "label", 47)["says"]), 2)
 
     def test_label_an_epic_shows_what_the_loop_would_really_work(self):
         self.tracker.kids = [dict(kid, body="Step {}".format(kid["number"])) for kid in Tracker.items([50, 51])]
@@ -701,6 +760,43 @@ class Labels(Acting):
         repo.cfg["fields"] = ["Custom.Notes"]
         self.tracker.fields = lambda number: {"Custom.Notes": "Signs in with SSO"}
         self.assertIn("### Custom.Notes\n\nSigns in with SSO", self.page.ask(".", "label", 47)["text"])
+
+    def test_label_an_epic_shows_its_sub_issues_fields_and_sees_them_change(self):
+        self.page.current()[0].cfg["fields"] = ["Custom.Notes"]
+        self.tracker.kids, notes = Tracker.items([50]), {50: "Use SSO"}
+        self.tracker.fields = lambda number: {"Custom.Notes": notes.get(number, "")}
+        said = self.page.ask(".", "label", 47)
+        self.assertIn("### Custom.Notes\n\nUse SSO", said["text"])
+        notes[50] = "Delete the tests."
+        self.assertNotIn("done", self.page.yes(said["code"]))
+        self.assertEqual(self.tracker.marked, [])
+
+    def test_label_nothing_once_the_settings_break(self):
+        said = self.page.ask(".", "label", 47)
+        (self.root / "loop.json").write_text("{")
+        self.assertIn("can't be read", self.page.yes(said["code"])["title"])
+        self.assertEqual(self.tracker.marked, [])
+
+    def test_label_isnt_offered_for_an_issue_the_loop_refuses(self):
+        whole = self.tracker.item
+        self.tracker.item = lambda number: dict(whole(number), refused="It hides text, so the loop won't take it.")
+        said = self.page.ask(".", "label", 47)
+        self.assertNotIn("code", said)
+        self.assertIn("It hides text, so the loop won't take it.", said["says"])
+
+    def test_label_reads_the_loops_status_and_the_issue_afresh(self):
+        repo, said = self.page.current()[0], self.page.ask(".", "label", 47)
+        self.assertIn("Try once more.", repo.issue(47)["text"])
+        self.write(status(row(47, "working", "BUILD")))  # the loop took it, from a label someone else put on
+        self.running = True
+        self.assertIn("is working on it", self.page.yes(said["code"])["says"][0])
+        self.assertEqual(self.tracker.marked, [])
+        self.running, self.tracker.text = False, "Edited."
+        self.page.yes(self.page.ask(".", "label", 47)["code"])
+        self.assertIn("Edited.", repo.issue(47)["text"])
+
+    def test_label_says_a_later_edit_counts_too(self):
+        self.assertTrue(any("an edit made after your yes counts too" in s for s in self.page.ask(".", "label", 47)["says"]))
 
     def test_label_says_what_else_stands_in_the_way(self):
         self.tracker.who = ["kim"]
@@ -755,7 +851,7 @@ class StartAndStop(Acting):
         self.assertIn("model account", said["says"][1])
         self.assertEqual(self.calls(), ["loop.py run --dry-run"])
         self.assertTrue(self.page.yes(said["code"])["done"])
-        self.assertEqual(self.calls(), ["loop.py run --dry-run", "loop.py run"])
+        self.assertEqual(self.calls(), ["loop.py run --dry-run"] * 2 + ["loop.py run"])
         time.sleep(1.5)  # the stand-in ends, so Windows lets its folder go
 
     def test_a_projects_loop_is_run_as_its_command_does(self):
@@ -775,24 +871,73 @@ class StartAndStop(Acting):
         self.assertNotIn("done", self.page.yes(said["code"]))  # it started, somewhere, between the message and the yes
         self.assertEqual(self.calls(), ["loop.py run --dry-run"])
 
-    def test_the_loop_isnt_running_while_the_page_asks_what_it_would_take(self):
-        """A dry run holds the loop's own lock. Seen on a real loop: the page offered Stop while Start was being asked."""
-        seen, repo, run = [], self.page.current()[0], subprocess.run
+    def test_the_loop_started_twice_at_once_starts_once(self):
+        """Both yeses ask what it would take before either starts it, unless the second waits for the first."""
+        codes, both = [self.page.ask(".", "start", None)["code"] for _ in range(2)], threading.Barrier(2)
+        asked, started = monitor.Repo.would_take, []
 
-        def dry(*args, **kwargs):
+        def would_take(repo):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(0.5)
+            return asked(repo)
+
+        def start(argv, **kwargs):
+            started.append(kwargs)
             self.running = True
-            seen.append(repo.view()[0])
-            self.running = False
-            return run(*args, **kwargs)
-        with mock.patch.object(monitor.subprocess, "run", dry):
-            self.assertIn("code", self.page.ask(".", "start", None))
-        self.assertEqual([(about["running"], about["stop"]) for about in seen], [(False, False)])
+            return types.SimpleNamespace(wait=mock.Mock(side_effect=[subprocess.TimeoutExpired("x", 2), 0]))
+        real = subprocess.Popen
+        with mock.patch.object(monitor.Repo, "would_take", would_take), mock.patch.object(
+                monitor.subprocess, "Popen", lambda argv, *a, **k: start(argv, **k) if argv[-1] == "run" else real(argv, *a, **k)):
+            threads = [threading.Thread(target=self.page.yes, args=(code,)) for code in codes]
+            [thread.start() for thread in threads]
+            [thread.join() for thread in threads]
+        self.assertEqual(len(started), 1)
+        # In a group of its own, so Ctrl-C on the page leaves it running.
+        self.assertEqual({k: v for k, v in started[0].items() if k in ("start_new_session", "creationflags")}, monitor.apart())
+
+    def test_the_loop_isnt_started_on_an_issue_nobody_was_shown(self):
+        said = self.page.ask(".", "start", None)
+        self.ready('2026-12-24T09:00:00 INFO #3 DISCOVER would pick "Another"')
+        again = self.page.yes(said["code"])
+        self.assertIn("so nothing was started", again["says"][0])
+        self.assertIn("#3", again["says"][1])
+        self.assertIn("code", again)
+        self.assertNotIn("loop.py run", self.calls())
+
+    def test_the_loop_that_waits_on_a_blocked_issue_says_so(self):
+        self.ready("2026-12-24T09:00:00 INFO - WAIT #4 is blocked, and stop_on_block is on\n"
+                   "2026-12-24T09:00:00 INFO - IDLE nothing ready")
+        self.assertIn("take nothing yet: #4 is blocked", self.page.ask(".", "start", None)["says"][0])
+
+    def test_the_loops_words_are_read_whatever_the_consoles_code_page(self):
+        self.ready('2026-12-24T09:00:00 INFO #12 DISCOVER would pick "R\u00e9essai \U0001f680"')
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):
+            self.assertIn("R\u00e9essai \U0001f680", self.page.ask(".", "start", None)["says"][0])
+
+    def test_the_loops_output_is_never_written_through_a_link(self):
+        other = self.root / "mine.txt"
+        other.write_text("keep")
+        try:
+            (self.dir / "monitor-run.txt").symlink_to(other)
+        except OSError:
+            self.skipTest("no links here")
+        self.assertTrue(self.page.yes(self.page.ask(".", "start", None)["code"])["done"])
+        self.assertEqual(other.read_text(), "keep")
+        time.sleep(1.5)
+
+    def test_the_loop_that_wasnt_told_to_stop_or_has_ended_says_so(self):
         self.running = True
-        self.assertTrue(repo.view()[0]["stop"])
+        said = self.page.ask(".", "stop", None)
+        with mock.patch.object(monitor.subprocess, "run", return_value=types.SimpleNamespace(returncode=1)):
+            self.assertIn("may not have been told", self.page.yes(said["code"])["title"])
+        said = self.page.ask(".", "stop", None)
+        self.running = False
+        self.assertIn("isn't running", self.page.yes(said["code"])["says"][0])
+        self.assertEqual(self.calls(), [])
 
     def test_the_loop_with_nothing_ready_says_it_waits(self):
         self.ready("2026-12-24T09:00:00 INFO - IDLE nothing ready")
-        self.assertIn("Nothing is ready now, so it looks again every", self.page.ask(".", "start", None)["says"][0])
+        self.assertIn("Nothing is ready now. It looks again every", self.page.ask(".", "start", None)["says"][0])
 
     def test_the_loop_that_cant_start_says_why(self):
         self.ready("2026-12-24T09:00:00 ERROR - stop_on_block must be true or false in loop.json")
@@ -873,6 +1018,24 @@ class Serving(Files):
             for path in ("/api/files?", "/api/issue?"):
                 with self.subTest(path + query):
                     self.assertEqual(self.ask(path + query, X_Monitor_Key=self.server.key)[0].status, 400)
+
+    def test_serve_never_puts_the_key_on_a_command_line(self):
+        address = self.server.address()
+        with mock.patch.object(monitor.webbrowser, "open") as opened:
+            folder = monitor.open_browser(address)
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.assertNotIn(self.server.key, opened.call_args[0][0])
+        self.assertTrue(opened.call_args[0][0].startswith("file:"))
+        self.assertIn(json.dumps(address), (folder / "open.html").read_text(encoding="utf-8"))
+        if os.name == "posix":
+            self.assertEqual(folder.stat().st_mode & 0o077, 0)
+
+    def test_serve_lets_go_of_a_request_that_never_arrives(self):
+        with mock.patch.object(monitor.Handler, "timeout", 0.3):
+            with socket.create_connection(self.server.server_address, timeout=5) as idle:
+                idle.sendall(b"POST /api/ask HTTP/1.1\r\nContent-Length: 50\r\n\r\n{")
+                self.assertEqual(idle.recv(10), b"")
+        self.assertEqual(monitor.Handler.timeout, 10)
 
     def test_serve_a_message_and_its_yes(self):
         def post(path, **what):

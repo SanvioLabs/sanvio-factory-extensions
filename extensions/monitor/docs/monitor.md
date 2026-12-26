@@ -38,12 +38,14 @@ Each button shows a message first, and nothing changes until you say yes to it.
 |---|---|---|
 | **Show it first**, beside an issue's number | The issue's whole text and comments, and its open sub-issues' text | Adds the ready label |
 | **Try again**, on a blocked card | Why it stopped, and the same text as it is now | Takes the blocked label off and adds the ready one |
-| **Start the loop** | The issue it would take first, and that it uses your model account | What `./factory run` does. It keeps going after you close the page |
+| **Start the loop** | The issue it would take first, or what it would wait for, and that it uses your model account | What `./factory run` does. It keeps going after you close the page |
 | **Stop the loop** | The issue it's on | What `./factory stop` does: it ends at its next step |
 
 Read an issue before you say yes. An agent follows its text with nobody watching.
 The message points out hidden comments and characters you can't see. If the
-issue changes while you read, the page shows it again instead of labelling it.
+issue changes while you read, the page shows it again instead of labelling it. The
+loop reads the issue again when it takes it, so an edit made after your yes counts
+too: put an issue on the loop only where you trust whoever can edit it.
 
 A label starts nothing by itself. When no loop is running, the page says so.
 
@@ -73,4 +75,6 @@ remove the ready label for that. Text in an issue or a file can't press a button
 
 It's served to your own machine only, at an address with a key that changes each
 time you start it. Keep that address to yourself: it shows your issues and code,
-and can start the loop. It keeps no record of who looked.
+and can start the loop. It opens your browser through a private file, deleted within
+about a minute, so the key isn't on a command line others on the machine could see. It keeps
+no record of who looked.
