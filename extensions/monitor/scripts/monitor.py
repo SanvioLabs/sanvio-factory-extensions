@@ -291,6 +291,7 @@ class Repo:
         self.home = Path(home or root)  # the factory, whose scripts run every loop
         self.cfg, self.command, self.problem = cfg, command, problem
         self.acting = threading.Lock()  # around one yes
+        self.trying = False  # a dry run of this page's own is under way
         self.lock = threading.Lock()  # around what a request and the asking thread both change
         self.status, self.shift, self.wrote = {}, 0.0, None
         self.read_at = None  # when status.json was last read whole
@@ -419,7 +420,8 @@ class Repo:
     def view(self):
         self.read()
         self.ask()
-        running, now = loop.running(self.dir), time.time()
+        # A dry run holds the loop's own lock, so while this page's is under way that lock isn't a loop.
+        running, now = False if self.trying else loop.running(self.dir), time.time()
         with self.lock:
             cards = [card(number, title, row, running, self.status, self.seen, now, self.shift)
                      for number, title, row in to_place(self.status, running, self.seen, self.shift)]
@@ -555,12 +557,15 @@ class Repo:
 
     def would_take(self):
         """(what the loop would take first, None), or (None, why it can't start), from the loop's own dry run."""
+        self.trying = True
         try:
             done = subprocess.run(self.argv("run", "--dry-run"), cwd=str(self.home), capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=DRY_RUN_SECONDS, stdin=subprocess.DEVNULL,
                                   **quiet())
         except (OSError, subprocess.TimeoutExpired):
             return None, "The loop's dry run didn't finish, so the page can't say what it would take."
+        finally:
+            self.trying = False
         lines = done.stdout.splitlines()
         for line in lines:
             found = re.match(r'^\S+ INFO #(\d+) DISCOVER would pick "(.*)"$', line)

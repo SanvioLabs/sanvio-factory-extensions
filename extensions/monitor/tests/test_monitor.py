@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -773,6 +774,21 @@ class StartAndStop(Acting):
                 self.assertIn(why, offered["says"][0])
         self.assertNotIn("done", self.page.yes(said["code"]))  # it started, somewhere, between the message and the yes
         self.assertEqual(self.calls(), ["loop.py run --dry-run"])
+
+    def test_the_loop_isnt_running_while_the_page_asks_what_it_would_take(self):
+        """A dry run holds the loop's own lock. Seen on a real loop: the page offered Stop while Start was being asked."""
+        seen, repo, run = [], self.page.current()[0], subprocess.run
+
+        def dry(*args, **kwargs):
+            self.running = True
+            seen.append(repo.view()[0])
+            self.running = False
+            return run(*args, **kwargs)
+        with mock.patch.object(monitor.subprocess, "run", dry):
+            self.assertIn("code", self.page.ask(".", "start", None))
+        self.assertEqual([(about["running"], about["stop"]) for about in seen], [(False, False)])
+        self.running = True
+        self.assertTrue(repo.view()[0]["stop"])
 
     def test_the_loop_with_nothing_ready_says_it_waits(self):
         self.ready("2026-12-24T09:00:00 INFO - IDLE nothing ready")
