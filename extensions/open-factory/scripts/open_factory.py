@@ -654,10 +654,15 @@ def staffed(tree, names, role):
     return having[0] if len(having) == 1 else None
 
 
+def defaults_key(tree):
+    """The one setting read for every worker's defaults: the newer name, when a tree has both."""
+    return next((key for key in DEFAULTS_KEYS if key in tree.root), DEFAULTS_KEYS[0])
+
+
 def runs_on(tree, worker):
     """((the tool's name in the format, its model), None, what came from the factory's defaults) for a worker, or
     (None, why it can't be told, nothing). With no worker, the factory's defaults."""
-    defaults = next((a_dict(tree.root.get(key)) for key in DEFAULTS_KEYS if key in tree.root), {})
+    defaults = a_dict(tree.root.get(defaults_key(tree)))
     front = {} if worker is None else tree.workers.get(worker)
     if front is None:
         return None, "its worker, {}, isn't in the folder".format(code(worker)), ()
@@ -701,6 +706,7 @@ class Agents:
         self.found, self.notes = {}, []  # {loop.json key: command}, and why one wasn't set
         self.used = {}  # {worker: the parts of its own harness that were used}
         self.leant = set()  # the same, for the factory's defaults
+        self.defaults = defaults_key(tree)
         everyone = {name: runs_on(tree, name) for name in tree.workers or [None]}
         alike = {runs for runs, _, _ in everyone.values()}
         for key, names, role, does in (("agent", BUILDS, "implement", "builds"), ("reader_agent", REVIEWS, "review", "reviews")):
@@ -726,7 +732,7 @@ class Agents:
                 self.notes.append("`{}` wasn't set: {}".format(key, why))
 
     def sources(self):
-        return ["workers/{}/worker.md".format(name) for name in self.used] + (["workerDefaults"] if self.leant else [])
+        return ["workers/{}/worker.md".format(name) for name in self.used] + ([self.defaults] if self.leant else [])
 
 
 def self_reviewer(tree):
@@ -879,7 +885,7 @@ def setting_rows(tree, used, leant):
         what, instead = SETTINGS.get(key, ("Not a setting this knows", "Nothing here reads it"))
         if key in DEFAULTS_KEYS and isinstance(value, dict):
             for inner, held in value.items():
-                if inner == "harness" and leant and isinstance(held, dict):
+                if inner == "harness" and leant and key == defaults_key(tree) and isinstance(held, dict):
                     held = {part: one for part, one in held.items() if part not in leant}
                     if held:
                         row(key + ".harness", "The rest of it", "The loop has no place for it", held)
@@ -1054,7 +1060,7 @@ def import_report(tree, got, set_, exported, notes, selfreview):
             out += ["## " + title, ""] + table(heads, rows) + [""]
     asked = sorted(set().union(*(secrets_in(doc) for doc in tree.docs.values())))
     if asked:
-        out += ["## Secrets it asks for", "", "By name only. No value was in the folder or is here.", ""] + [
+        out += ["## Secrets it asks for", "", "By name only.", ""] + [
             "- " + code(name) for name in asked] + [""]
     out += ["## Not carried", ""]
     out += table(("Part", "What it is", "What to do here"), got.left) if got.left else ["Nothing: everything was used."]
@@ -1150,7 +1156,8 @@ def write_import(tree, where, skills, stays, files):
         if exported and path in tree.files and (tree.folder / path).read_bytes() in own:
             got.same.append((code(path), "The loop's own prompt"))
             done.add(path)
-    got.left += setting_rows(tree, used, found.leant if found else ()) + file_rows(tree, done, found.used if found else {}, stays)
+    got.left += setting_rows(tree, used, found.leant if found else ())
+    got.left += file_rows(tree, done, found.used if found else {}, stays)
     if got.paths:
         got.stage()
     report = import_report(tree, got, set_, exported, found.notes if found else [], self_reviewer(tree))

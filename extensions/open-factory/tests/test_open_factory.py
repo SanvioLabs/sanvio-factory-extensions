@@ -652,6 +652,17 @@ class Import(Bringing):
         self.assertRegex(report, r"\| `workerDefaults.harness` \| The rest of it. Holds `effort`")
 
     @needs_yaml
+    def test_the_older_name_for_the_defaults_is_the_one_reported(self):
+        old = "agentDefaults: {harness: {type: codex, model: old}}\n"
+        _, report = self.bring(self.mine(name="a"), self.theirs(text=SMALL + old, name="from-a"))
+        self.assertIn("| `agentDefaults` | `loop.json` |", report)
+        self.assertNotIn("workerDefaults", report)
+        both = SMALL + old + "workerDefaults: {harness: {type: claude, model: opus}}\n"
+        _, report = self.bring(self.mine(name="b"), self.theirs(text=both, name="from-b"))
+        self.assertIn("| `workerDefaults` | `loop.json` |", report)
+        self.assertRegex(report, r"\| `agentDefaults.harness` \|.*Holds `type`, `model`")
+
+    @needs_yaml
     def test_a_name_that_differs_only_in_case_is_the_same_place(self):
         files = {"skills/Learn/SKILL.md": "theirs", "skills/Learn/extra.sh": "x", "skills/new/A.txt": "1", "skills/new/SKILL.md": "x"}
         found, report = self.bring(self.mine(), self.theirs(files))
@@ -691,12 +702,13 @@ class Import(Bringing):
     @needs_yaml
     def test_a_credential_in_a_setting_isnt_copied_into_the_report(self):
         key = "AKIA" + uuid.uuid4().hex[:16].upper()
-        text = SMALL.replace("Their Shop", "Shop " + key) + "blueprint: {{stages: {{a: {{gates: {{ok: {{prompt: 'use {}'}}}}}}}}}}\n".format(key)
+        text = SMALL.replace("Their Shop", "Shop " + key) + "secrets: [TOKEN]\nblueprint: {{stages: {{a: {{gates: {{ok: {{prompt: 'use {}'}}}}}}}}}}\n".format(key)
         said = []
         found, report = self.bring(self.mine(), self.theirs(text=text), say=said.append)
         self.assertNotIn(key.lower(), (report + "".join(said)).lower())
         self.assertIn("`factory.yaml` holds what looks like one", report)
         self.assertIn("(a credential, not shown)", report)
+        self.assertIn("By name only.\n\n- `TOKEN`", report)
 
     @needs_yaml
     def test_a_skills_own_yaml_isnt_read_as_settings(self):
@@ -878,6 +890,13 @@ class Command(Case):
         with contextlib.redirect_stderr(said):
             self.assertEqual(of.main(["export", str(ROOT / "x")]), 1)
         self.assertRegex(said.getvalue(), r"^open-factory: .* is inside this factory\. Name a folder outside it\n$")
+
+    def test_a_console_that_cant_print_a_character_still_gets_the_message(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+        with contextlib.redirect_stderr(console):
+            self.assertEqual(of.main(["export", str(ROOT / "\u5de5\u5834")]), 1)
+            console.flush()
+        self.assertIn(b"?? is inside this factory", console.buffer.getvalue())
 
 
 if __name__ == "__main__":

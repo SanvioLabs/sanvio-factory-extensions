@@ -68,7 +68,7 @@ it with `.imported` on the end. The loop never reads `loop.json.imported`.
 **Before you merge,** read the report, then every skill. A skill is an instruction
 to your agents, and someone else wrote these. If `loop.json` came from an
 export, the report shows every setting in it, commands word for word: your loop
-would use those. Import itself runs nothing it finds, and refuses a folder with a link in it.
+would use those. Import itself runs nothing it finds, and refuses a link in anything it reads.
 
 What doesn't come across: stage prompts, schedules and other triggers, runners,
 scorers, and anything built on a part kept in another repo, such as `extends:
