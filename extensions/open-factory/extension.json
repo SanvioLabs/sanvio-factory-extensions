@@ -1,0 +1,22 @@
+{
+  "name": "open-factory",
+  "description": "Write your factory out in the Open Factory Spec's format, for other tools to read",
+  "commands": {"open-factory": {"script": "scripts/open_factory.py", "help": "Write this factory out in the Open Factory Spec's format"}},
+  "files": [
+    {"from": "extensions/open-factory/scripts/open_factory.py", "to": "scripts/open_factory.py"},
+    {"from": "extensions/open-factory/docs/open-factory.md", "to": "docs/open-factory.md"},
+    {"from": "extensions/open-factory/tests/test_open_factory.py", "to": "tests/test_open_factory.py"},
+    {"from": "extensions/open-factory/tests/fixtures/open-factory/", "to": "tests/fixtures/open-factory/"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`open_factory.py`](open_factory.py) | Writes this factory out in the Open Factory Spec's format: `export`. From the `open-factory` extension; [`docs/open-factory.md`](../docs/open-factory.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`open-factory.md`](open-factory.md) | How to write your factory out in the Open Factory Spec's format, and what another tool won't do the same way. From the `open-factory` extension |"
+    ]
+  },
+  "setup": [
+    "To write your factory out, run ./factory open-factory export ../<a new folder> (python3 scripts/open_factory.py in a factory from before 2027.01), then read EXPORT-REPORT.md in it"
+  ]
+}

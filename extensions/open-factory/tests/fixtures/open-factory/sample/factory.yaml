@@ -1,0 +1,104 @@
+schemaVersion: "0.2.0"
+name: Acme Store
+description: Fixes and small features for the shop.
+
+codeForges:
+  - github
+
+repositories:
+  - owner: acme-example
+    name: storefront
+  - owner: acme-example
+    name: warehouse
+    deferred: true
+
+secrets:
+  - SHOP_API_TOKEN
+  - PACKAGES_READ
+
+mcpServers:
+  tickets:
+    url: https://mcp.example.com/sse
+
+hooks:
+  - format: cursor
+    path: .cursor
+    repository:
+      owner: acme-example
+      name: storefront
+
+networkPolicy:
+  allowedHosts:
+    - registry.npmjs.org
+
+cloudProviders:
+  aws:
+    roleArn: arn:aws:iam::000000000000:role/example
+
+integrations:
+  - type: slack
+
+extends: platform/house-settings
+
+workerDefaults:
+  harness:
+    type: claude-code
+    model: opus
+  runner: linux
+
+scorerDefaults:
+  model: haiku
+
+blueprint:
+  worker: foreman
+  start:
+    to: scope
+  stages:
+    scope:
+      description: Decide whether the request is ours.
+      worker: planner
+      prompt: Say which part of the shop this changes, or that it isn't ours.
+      to:
+        - stage: design
+          when: It changes how customers pay.
+        - stage: delivery
+          when: Anything else that's ours.
+        - stage: end
+          when: It isn't ours.
+    design:
+      worker: planner
+      prompt:
+        file: stages/design.md
+      gates:
+        payments_signoff:
+          when: The design touches card payments.
+          prompt: Read the design and say whether it's safe to build.
+          outputs: approved or revise
+      to: delivery
+    delivery:
+      worker: lead
+      start:
+        to: implement
+      stages:
+        implement:
+          worker: engineer
+          inputs: The request, and the design if there is one.
+          outputs: A pull request.
+          prompt: Make the change and add a test for it.
+          to: review
+        review:
+          worker: engineer
+          prompt:
+            file: stages/review.md
+          to:
+            - stage: implement
+              when: Something has to change.
+            - stage: end
+              when: Nothing has to change.
+      to: release
+    release:
+      extends: warp/release@^1
+      to: end
+
+x-acme:
+  team: storefront
