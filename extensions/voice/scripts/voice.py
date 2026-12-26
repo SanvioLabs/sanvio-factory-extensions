@@ -144,6 +144,9 @@ def sentence(text):
     return text if not text or text[-1] in ".!?" else text + "."
 
 
+CANT_TELL = "I can't tell whether a loop is running. It may be in a container or on another machine."
+
+
 class Factory:
     """The loop as this page sees and drives it: its files under .loop/, and scripts/loop.py as a command."""
 
@@ -165,7 +168,11 @@ class Factory:
         return {"running": self.running(), "queue": found.get("queue") or [], "issues": found.get("issues") or []}
 
     def running(self):
-        """Whether a loop holds the lock. status.json's own word is stale after a loop is killed outright."""
+        """Whether a loop holds the lock, or None when the core can't tell. status.json's own word is stale after a
+        loop is killed outright. A core from before 2027.01 has no answer, so there it's the PID in the lock, which
+        another program can have after a power cut."""
+        if getattr(loop, "running", None):
+            return loop.running(self.dir)
         try:
             return loop.pid_alive(int((self.dir / "lock").read_text()))
         except (OSError, ValueError):
@@ -286,9 +293,18 @@ class Voice:
 
     # -- the loop ---------------------------------------------------------
 
+    def cant_start(self):
+        """Why no loop may be started now, or None. One that might be running counts: two would work the same issue."""
+        running = self.factory.running()
+        if running is None:
+            return CANT_TELL + " So I won't start one. If you know none is, run {} in a terminal.".format(
+                typed("run", "loop.py run"))
+        return "The loop is already running. " + self.now() if running else None
+
     def offer(self, heard, command, number):
-        if self.factory.running():
-            return self.answer(heard, "The loop is already running. " + self.now())
+        why = self.cant_start()
+        if why:
+            return self.answer(heard, why)
         found, title, why = self.factory.would_take(number)
         if why:
             return self.answer(heard, why)
@@ -303,16 +319,17 @@ class Voice:
         return self.answer(heard, say.format(found, title.rstrip(".")), confirm=True)
 
     def begin(self, args):
-        if self.factory.running():
-            return "The loop is already running. " + self.now()
-        return self.factory.start(*args) or "Started. I'll tell you how it ends."
+        return self.cant_start() or self.factory.start(*args) or "Started. I'll tell you how it ends."
 
     def say_stop(self, _):
-        if not self.factory.running():
+        running = self.factory.running()
+        if running is False:
             return "The loop isn't running."
         now = self.now()
         if not self.factory.stop():
             return "I couldn't ask the loop to stop. Run {} in a terminal.".format(typed("stop", "loop.py stop"))
+        if running is None:
+            return CANT_TELL + " If one is, it stops at its next step."
         return "Stopping at the next step. {} It keeps its label, so the next run would take it again.".format(now) \
             if self.working() else "Stopping at the next step."
 
@@ -330,7 +347,7 @@ class Voice:
         if found["running"]:
             parts = ["The loop is running. " + self.now()]
         else:
-            parts = ["The loop isn't running."]
+            parts = [CANT_TELL if found["running"] is None else "The loop isn't running."]
             if found["issues"]:
                 parts.append("Last: " + about(found["issues"][0]))
         waiting = found["queue"]

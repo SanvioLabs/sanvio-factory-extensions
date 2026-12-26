@@ -103,8 +103,9 @@ class Talking(unittest.TestCase):
 
     def status(self, issues=(), queue=(), running=False):
         (self.root / ".loop" / "status.json").write_text(json.dumps({"issues": list(issues), "queue": list(queue)}))
-        if running:
-            (self.root / ".loop" / "lock").write_text(str(os.getpid()))
+        found = mock.patch.object(voice.loop, "running", return_value=running, create=True)
+        found.start()
+        self.addCleanup(found.stop)
 
     def agent(self, code):
         path = self.root / "agent.py"
@@ -180,10 +181,35 @@ class Talking(unittest.TestCase):
                          "Issue 2 is blocked. still failing after 5 rounds.")
         self.assertIn("no record of issue 99", self.voice.hear("tell me about issue 99")["say"])
 
-    def test_a_dead_loops_lock_is_not_running(self):
-        self.status(running=True)
-        with mock.patch.object(voice.loop, "pid_alive", return_value=False):
-            self.assertFalse(self.voice.state()["running"])
+    def test_when_it_cant_tell_it_says_so_starts_nothing_and_still_asks_a_loop_to_stop(self):
+        self.ready('2026-12-24T10:00:00 INFO #12 DISCOVER would pick "Add a page"')
+        self.assertTrue(self.voice.hear("start the loop")["confirm"])
+        before = self.calls()
+        self.status([{"number": 4, "state": "working", "step": "build", "round": 1}], running=None)
+        for heard in ("yes", "start the loop", "status"):  # the yes too: it was fine to start when it asked
+            with self.subTest(heard=heard):
+                found = self.voice.hear(heard)
+                self.assertIn("can't tell whether a loop is running", found["say"])
+                self.assertFalse(found["confirm"])
+        self.assertEqual(self.calls(), before)
+        self.assertIsNone(self.voice.state()["running"])
+        self.assertIn("If one is, it stops", self.voice.hear("stop")["say"])
+        self.assertEqual(self.calls(), before + ["stop"])
+
+    @unittest.skipUnless(hasattr(voice.loop, "running"), "a core from before 2027.01")
+    def test_a_dead_loop_whose_pid_another_program_has_now_is_not_running(self):
+        runner = voice.loop.Loop(self.root, dict(voice.loop.DEFAULTS))
+        self.assertTrue(runner.take_lock())
+        self.assertIs(self.voice.state()["running"], True)
+        runner.guard.close()  # as a power cut leaves it: both files there, and nobody holding them
+        self.assertIs(self.voice.state()["running"], False)
+
+    def test_with_an_older_core_it_goes_by_the_locks_pid(self):
+        (self.root / ".loop" / "lock").write_text(str(os.getpid()))
+        with mock.patch.object(voice.loop, "running", None, create=True):
+            self.assertTrue(self.voice.state()["running"])
+            with mock.patch.object(voice.loop, "pid_alive", return_value=False):
+                self.assertFalse(self.voice.state()["running"])
 
     def test_a_question_reaches_the_agent_and_its_answer_is_only_said(self):
         self.agent("import sys; p = sys.stdin.read(); assert 'They just said: what is a gate' in p; "

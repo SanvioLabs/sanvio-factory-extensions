@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-26 · voice and projects no longer mistake a dead loop for a running one
+
+After a power cut they could say a loop was running when it wasn't, because another
+program had its process number by then. In a factory on 2027.01 or later they ask the
+loop's own lock. When a loop may be in a container or on another machine, they say
+they can't tell, and `voice` won't start a second one.
+
+**Do:** once your factory is on 2027.01, run `./factory update voice` and
+`./factory update projects`.
+
 ## 2026-12-25 · review-replies works with the loop's new lock
 
 From 2027.01 the loop's lock is more than a file, and `review-replies` lets go of
