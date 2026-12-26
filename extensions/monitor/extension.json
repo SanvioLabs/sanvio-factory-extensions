@@ -1,7 +1,7 @@
 {
   "name": "monitor",
-  "description": "A page on your own machine that shows what the loop is doing: a column for each step, and one for what waits on you",
-  "commands": {"monitor": {"script": "scripts/monitor.py", "help": "Show what the loop is doing, on a page"}},
+  "description": "A page on your own machine that shows what the loop is doing and what waits on you, and puts issues on the loop, starts it and stops it when you say yes",
+  "commands": {"monitor": {"script": "scripts/monitor.py", "help": "Watch and run the loop, on a page"}},
   "files": [
     {"from": "extensions/monitor/scripts/monitor.py", "to": "scripts/monitor.py"},
     {"from": "extensions/monitor/scripts/monitor.html", "to": "scripts/monitor.html"},
@@ -10,10 +10,10 @@
   ],
   "rows": {
     "scripts/README.md": [
-      "| [`monitor.py`](monitor.py) | Serves [`monitor.html`](monitor.html), a page on this machine that shows what the loop is doing and what waits on you. It changes nothing. From the `monitor` extension; [`docs/monitor.md`](../docs/monitor.md) has how |"
+      "| [`monitor.py`](monitor.py) | Serves [`monitor.html`](monitor.html), a page on this machine that shows what the loop is doing and what waits on you, and starts, stops and labels only on a yes. From the `monitor` extension; [`docs/monitor.md`](../docs/monitor.md) has how |"
     ],
     "docs/README.md": [
-      "| [`monitor.md`](monitor.md) | How to read the page that shows what the loop is doing, and what each column means. From the `monitor` extension |"
+      "| [`monitor.md`](monitor.md) | How to read the page that shows what the loop is doing, and what its buttons do. From the `monitor` extension |"
     ]
   },
   "setup": [

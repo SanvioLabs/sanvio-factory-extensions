@@ -2,16 +2,22 @@
 
 Newest first.
 
-## 2026-12-26 · monitor: see what the loop is doing, on a page
+## 2026-12-26 · monitor: see what the loop is doing, and run it, on a page
 
 A new extension. `./factory monitor` opens a page on your own machine with a column
 for each step of the loop, and a card for each issue. One column, *Needs you*, holds
 the pull requests to review and the issues that stopped, with why. Choose a card for
 its plan, tests, review and changes. It covers every project when `projects` is on.
-It only looks: it can't change an issue or the loop.
+
+From the page you can also put an issue on the loop, try a blocked one again, and
+start or stop the loop. Each shows a message first and does nothing until you say
+yes. An issue's whole text is shown before it's labelled, and if it changes while
+you read, it's shown again.
+
+`azure-devops` can now read one work item with its comments, which those buttons need.
 
 **Do:** it needs a factory on 2027.02. Then `./factory add monitor`, and
-`./factory monitor`.
+`./factory monitor`. On Azure DevOps, run `./factory update azure-devops` too.
 
 ## 2026-12-26 · voice and projects no longer mistake a dead loop for a running one
 

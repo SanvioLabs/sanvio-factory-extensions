@@ -1,7 +1,9 @@
-# Watching the loop
+# Watching and running the loop
 
 The `monitor` extension shows what your factory's loop is doing on one page: a
-column for each step, and a card for each issue that moves as the loop works.
+column for each step, and a card for each issue that moves as the loop works. You
+can put an issue on the loop, try a blocked one again, and start or stop the loop
+from there.
 
 ```bash
 ./factory monitor              # opens the page
@@ -9,7 +11,7 @@ column for each step, and a card for each issue that moves as the loop works.
 ```
 
 It needs a factory on 2027.02 or later. Leave the command running while you look,
-and press Ctrl-C to end it. The loop isn't touched either way.
+and press Ctrl-C to end it. A loop keeps going either way.
 
 ## What the columns mean
 
@@ -28,11 +30,32 @@ it is now. A file left by an issue's earlier run says so.
 With the `projects` extension on, the page covers every project's loop as well,
 and you can pick one repo.
 
+## What you can do there
+
+Each button shows a message first, and nothing changes until you say yes to it.
+
+| Button | What the message says | What a yes does |
+|---|---|---|
+| **Show it first**, beside an issue's number | The issue's whole text and comments, and its open sub-issues' text | Adds the ready label |
+| **Try again**, on a blocked card | Why it stopped, and the same text as it is now | Takes the blocked label off and adds the ready one |
+| **Start the loop** | The issue it would take first, and that it uses your model account | What `./factory run` does. It keeps going after you close the page |
+| **Stop the loop** | The issue it's on | What `./factory stop` does: it ends at its next step |
+
+Read an issue before you say yes. An agent follows its text with nobody watching.
+The message points out hidden comments and characters you can't see. If the
+issue changes while you read, the page shows it again instead of labelling it.
+
+A label starts nothing by itself. When no loop is running, the page says so.
+
+What a loop you started here prints is in `.loop/monitor-run.txt`, or in
+`.loop/projects/<name>/monitor-run.txt` for a project.
+
 ## When the page isn't sure
 
 - **It can't tell if a loop is running.** A loop in a container or on another
   machine has a lock this machine can't check. The page says so, says when that
-  loop last wrote anything, and leaves the card at its last step.
+  loop last wrote anything, and leaves the card at its last step. It has no
+  Start button then, since two loops could work the same issue.
 - **It couldn't read something.** The last cards stay, and the page says what it
   couldn't read and when it last could.
 
@@ -45,9 +68,9 @@ sign-in, no agent and no model tokens.
 
 ## What it can't do
 
-It changes nothing: it can't label, comment, merge, or start or stop the loop. It
-gives you the command to type instead.
+It can't merge, comment, review or edit, and it can't take an issue off the loop:
+remove the ready label for that. Text in an issue or a file can't press a button.
 
 It's served to your own machine only, at an address with a key that changes each
-time you start it. Keep that address to yourself, since it shows your issues and
-code. It keeps no record of who looked.
+time you start it. Keep that address to yourself: it shows your issues and code,
+and can start the loop. It keeps no record of who looked.

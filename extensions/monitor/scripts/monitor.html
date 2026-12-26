@@ -16,7 +16,6 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
 header,main,footer{padding-inline:max(2.5vw,16px)}
 header{padding-block:20px 12px}
-.top{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between}
 h1{font-size:32px;line-height:1.05;margin:0;letter-spacing:-.02em}
 h2{font-size:17px;margin:0;display:flex;gap:8px;align-items:baseline}
 h2 span{color:var(--soft);font-weight:400;font-size:15px}
@@ -24,16 +23,22 @@ p{margin:0}
 #loops{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px 28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 #loops li{display:grid;grid-template-columns:12px 1fr;gap:2px 10px;align-items:baseline;align-content:start;overflow-wrap:anywhere}
 #loops li>*{grid-column:2}
+#loops li>button{justify-self:start;margin-top:4px}
 #loops .dot{grid-column:1;width:12px;height:12px;border-radius:50%;border:3px solid var(--soft);align-self:start;margin-top:6px}
 #loops .on .dot{border-color:var(--run);background:var(--run)}
-#loops small{color:var(--soft);font-size:14px;min-height:1.45em}
+#loops small{color:var(--soft);font-size:14px}
 #loops code{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
 #loops .bad{color:var(--stop)}
-button,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 14px}
+button,input,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 14px}
 button{cursor:pointer;font-weight:600}
 button:hover{border-color:var(--ink)}
 :focus-visible{outline:3px solid var(--run);outline-offset:2px}
-#filter{display:flex;gap:10px;align-items:center}
+button.go{background:var(--run);border-color:var(--run);color:light-dark(#fff,#0e1116)}
+button.halt{color:var(--stop)}
+button:disabled{opacity:.6;cursor:default}
+#filter,#add{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+#add input{width:6em}
+.bar{display:flex;flex-wrap:wrap;gap:10px 28px;justify-content:space-between;margin-top:16px}
 #board{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.7fr) minmax(0,1fr);align-items:stretch}
 .lane{background:var(--lane);border-radius:12px;padding:0 10px 14px;min-height:430px;overflow:hidden}
 .lane h2{padding:12px 2px}
@@ -54,25 +59,34 @@ footer{color:var(--soft);font-size:14px;padding-block:16px 28px}
 dialog{width:min(760px,calc(100vw - 24px));max-height:88vh;border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:22px;box-shadow:0 20px 60px #0007}
 dialog::backdrop{background:#0009}
 dialog h2{font-size:22px;line-height:1.2;margin-bottom:6px;display:block;overflow-wrap:anywhere}
+dialog h2:focus{outline:none}
 dialog h3{font-size:16px;margin:16px 0 4px}
+dialog p+p{margin-top:8px}
+dialog pre.read{max-height:46vh}
 dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;max-height:260px;overflow:auto}
 .acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
 .acts a{display:inline-flex;align-items:center;min-height:44px;border-radius:8px;padding:8px 14px;font-weight:600;color:inherit;border:1px solid var(--line)}
 .acts a.go{background:var(--run);border-color:var(--run);color:light-dark(#fff,#0e1116)}
 #said{background:var(--ink);color:var(--bg);padding:12px max(2.5vw,16px)}
-#said:empty{display:none}
+#said:empty,#did:empty{display:none}
+#did{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:12px 18px;width:max-content;max-width:calc(100vw - 32px)}
 @media(max-width:1000px){#board{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
 </style>
 </head>
 <body>
 <div id="said" role="status"></div>
 <header>
-<div class="top"><h1>Factory monitor</h1><div id="filter" hidden><label for="repo">Repo</label><select id="repo"><option value="">All</option></select></div></div>
+<h1>Factory monitor</h1>
 <ul id="loops" aria-label="Loops"></ul>
+<div class="bar">
+<form id="add" hidden><label for="num">Put an issue on the loop</label><input id="num" inputmode="numeric" placeholder="#47" autocomplete="off"><label for="into" id="intolabel">in</label><select id="into"></select><button>Show it first</button></form>
+<div id="filter" hidden><label for="repo">Show</label><select id="repo"><option value="">All repos</option></select></div>
+</div>
 </header>
 <main id="board"></main>
-<footer>This page only looks: it can't change an issue or the loop. Choose a card for its plan, tests and review.</footer>
+<footer>Choose a card for its plan, tests and review. Nothing changes until you say yes to a message that says what will.</footer>
 <dialog id="box" aria-labelledby="boxtitle"></dialog>
+<div id="did" role="status"></div>
 <script nonce="__NONCE__">
 "use strict";
 const LANES = [["waiting", "Waiting", "Nothing is waiting."], ["planning", "Planning", "No plan being written."],
@@ -93,10 +107,11 @@ if (location.hash.length > 1) {
 }
 const KEY = sessionStorage.getItem("monitor-key") || "";
 const narrow = matchMedia("(max-width:1000px)");
-let last = "", state = null, timer = 0, opened = null;
+let last = "", state = null, timer = 0, clearing = 0, opened = null;
 
-async function get(path) {
-  const answer = await fetch(path, {headers: {"X-Monitor-Key": KEY}});
+async function get(path, body) {
+  const answer = await fetch(path, body ? {method: "POST", headers: {"X-Monitor-Key": KEY}, body: JSON.stringify(body)}
+    : {headers: {"X-Monitor-Key": KEY}});
   const found = await answer.json();
   if (!answer.ok) throw Object.assign(new Error(found.error), {answered: true});
   return found;
@@ -105,15 +120,25 @@ const id = card => card.repo + " " + card.number;
 const nameOf = key => (state.repos.find(repo => repo.key === key) || {}).name || key;
 const many = () => state.repos.length > 1;
 const say = text => { if ($("said").textContent !== text) $("said").textContent = text; };
+const did = text => {
+  $("did").textContent = text;
+  clearTimeout(clearing);
+  clearing = setTimeout(() => $("did").textContent = "", 12000);
+};
+const button = (text, cls, press) => {
+  const made = el("button", cls, text);
+  made.type = "button";
+  made.onclick = press;
+  return made;
+};
 
 function cardOf(card) {
-  const made = el("button", "card" + (card.kind === "now" ? " now" : ""),
+  const made = button("", "card" + (card.kind === "now" ? " now" : ""), () => detail(card));
+  made.append(...[
     el("small", "", "#" + card.number + (many() ? " in " + nameOf(card.repo) : "")), el("b", "", card.title),
     card.tag ? el("span", "tag " + card.kind, card.tag) : null,
-    card.why ? el("span", "why", card.why) : null, card.facts ? el("small", "", card.facts) : null);
-  made.type = "button";
+    card.why ? el("span", "why", card.why) : null, card.facts ? el("small", "", card.facts) : null].filter(Boolean));
   made.dataset.id = id(card);
-  made.onclick = () => detail(card);
   return el("li", "", made);
 }
 
@@ -121,8 +146,11 @@ function draw() {
   const only = $("repo").value, active = document.activeElement, had = active && active.dataset.id;
   $("loops").replaceChildren(...state.repos.filter(repo => !only || repo.key === only).map(repo => {
     const [what, command] = repo.command.split(/: (.*)/s);
+    const act = repo.start ? button("Start the loop", "", () => ask(repo.key, "start")) :
+      repo.stop ? button("Stop the loop", "halt", () => ask(repo.key, "stop")) : null;
+    if (act) act.dataset.id = "loop " + repo.key;
     return el("li", repo.running ? "on" : "", el("span", "dot"), el("span", "", el("b", "", repo.name), ": " + repo.says),
-      el("small", "", ...(command ? [what + ": ", el("code", "", command)] : [])),
+      command ? el("small", "", what + ": ", el("code", "", command)) : null, act,
       ...repo.problems.map(text => el("small", "bad", text)));
   }));
   // Needs you comes first on a narrow screen, in the page itself, so Tab and a screen reader meet it first too.
@@ -142,21 +170,28 @@ function draw() {
   if (had) focusCard(had);
 }
 function focusCard(which) {
-  const again = [...document.querySelectorAll(".card")].find(card => card.dataset.id === which);
+  const again = [...document.querySelectorAll(".card, #loops button")].find(card => card.dataset.id === which);
   if (again) again.focus({preventScroll: true});
 }
 
-function repos() {
-  const chosen = $("repo").value, had = [...$("repo").options].slice(1).map(o => o.value + o.text).join("\n");
-  $("filter").hidden = !many();
-  if (had === state.repos.map(repo => repo.key + repo.name).join("\n")) return;
-  const all = $("repo").options[0];
-  $("repo").replaceChildren(all, ...state.repos.map(repo => {
+function options(select, repos, chosen, first) {
+  select.replaceChildren(...first, ...repos.map(repo => {
     const option = el("option", "", repo.name);
     option.value = repo.key;
     return option;
   }));
-  $("repo").value = state.repos.some(repo => repo.key === chosen) ? chosen : "";
+  if (repos.some(repo => repo.key === chosen)) select.value = chosen;
+}
+function repos() {
+  const labelled = state.repos.filter(repo => repo.labels);
+  $("add").hidden = !labelled.length;
+  $("into").hidden = $("intolabel").hidden = !many();
+  if ([...$("into").options].map(o => o.value).join("\n") !== labelled.map(repo => repo.key).join("\n"))
+    options($("into"), labelled, $("into").value, []);
+  const chosen = $("repo").value, had = [...$("repo").options].slice(1).map(o => o.value + o.text).join("\n");
+  $("filter").hidden = !many();
+  if (had === state.repos.map(repo => repo.key + repo.name).join("\n")) return;
+  options($("repo"), state.repos, chosen, [$("repo").options[0]]);
 }
 
 const link = (href, text, cls) => {
@@ -167,36 +202,76 @@ const link = (href, text, cls) => {
   return made;
 };
 
-async function detail(card) {
-  const mine = opened = {id: id(card)}, query = "?repo=" + encodeURIComponent(card.repo) + "&number=" + card.number;
-  const title = el("h2", "", "#" + card.number + " " + card.title), files = el("div", "", el("p", "meta", "Reading its files."));
-  const issue = el("div", "", el("h3", "", "The issue as it is now"), el("p", "meta", "Asking for it."));
-  const shut = el("button", "", "Close"), acts = el("div", "acts", shut);
-  title.id = "boxtitle";
-  shut.type = "button";
-  shut.onclick = () => $("box").close();
-  if (card.pr) acts.prepend(link(card.pr, "Open the pull request", "go"));
-  $("box").replaceChildren(title, el("p", "meta", [nameOf(card.repo), card.tag, card.facts].filter(Boolean).join(", ")),
-    ...(card.why ? [el("p", "", card.why)] : []), acts, files, issue);
-  $("box").showModal();
+const region = (title, text, cls) => {
+  const box = el("pre", cls, text);
+  box.tabIndex = 0;  // so the keyboard can scroll it
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", title);
+  return [el("h3", "", title), box];
+};
+function open(back, title, ...kids) {
+  const head = el("h2", "", title);
+  head.id = "boxtitle";
+  head.tabIndex = -1;
+  $("box").replaceChildren(head, ...kids);
+  if (!$("box").open) $("box").showModal();
   $("box").scrollTop = 0;
-  const shown = (title, text) => {
-    const box = el("pre", "", text);
-    box.tabIndex = 0;  // so the keyboard can scroll it
-    box.setAttribute("role", "region");
-    box.setAttribute("aria-label", title);
-    return [el("h3", "", title), box];
-  };
+  head.focus();  // the title, so a stray Enter says yes to nothing
+  return opened = {id: back};
+}
+const shut = text => button(text, "", () => $("box").close());
+
+// A message first, always. The yes sends back the code that came with it, which the server takes once, for that text.
+async function ask(repo, action, number = null) {
+  const back = action === "label" ? repo + " " + number : "loop " + repo;
+  const mine = open(back, number ? "#" + number : "One moment", el("p", "", action === "start"
+    ? "Asking the loop what it would take." : "Reading it."), el("div", "acts", shut("Not now")));
+  answer(mine, back, get("/api/ask", {repo, action, number}));
+}
+async function answer(mine, back, asked) {
+  let said;
+  try {
+    said = await asked;
+  } catch (err) {
+    said = {title: "That didn't work", says: [err.answered ? err.message
+      : "This page has lost the monitor, so it can't say what happened. Look at the issue or the loop."]};
+  }
+  if (said.done) {
+    if (opened === mine) $("box").close();
+    did([said.title + ".", ...said.says].join(" "));
+    return look();
+  }
+  if (opened !== mine) return mine.sent ? did(said.title + ". " + said.says.join(" ")) : undefined;
+  const yes = said.code ? button(said.yes, "go", () => {
+    yes.disabled = true;
+    now.sent = true;
+    answer(now, back, get("/api/yes", {code: said.code}));
+  }) : null;
+  const now = open(back, said.title, ...said.says.map(text => el("p", "", text)),
+    ...(said.text ? region("The issue, exactly as written", said.text, "read") : []),
+    el("div", "acts", ...(yes ? [yes] : []), shut(yes ? "Not now" : "Close")));
+}
+
+async function detail(card) {
+  const query = "?repo=" + encodeURIComponent(card.repo) + "&number=" + card.number;
+  const files = el("div", "", el("p", "meta", "Reading its files."));
+  const issue = el("div", "", el("h3", "", "The issue as it is now"), el("p", "meta", "Asking for it."));
+  const close = shut("Close"), acts = el("div", "acts", close), repo = state.repos.find(repo => repo.key === card.repo);
+  if (repo && repo.labels && (card.kind === "blocked" || card.kind === "off"))
+    acts.prepend(button(card.kind === "off" ? "Put it on the loop" : "Try again", "go", () => ask(card.repo, "label", card.number)));
+  if (card.pr) acts.prepend(link(card.pr, "Open the pull request", "go"));
+  const mine = open(id(card), "#" + card.number + " " + card.title, el("p", "meta", [nameOf(card.repo), card.tag, card.facts].filter(Boolean).join(", ")),
+    ...(card.why ? [el("p", "", card.why)] : []), acts, files, issue);
   get("/api/files" + query).then(found => {
     if (opened !== mine) return;
-    files.replaceChildren(...found.length ? found.flatMap(file => shown(file.title, file.text))
+    files.replaceChildren(...found.length ? found.flatMap(file => region(file.title, file.text))
       : [el("p", "meta", "The loop has kept nothing on it yet.")]);
   }).catch(err => files.replaceChildren(el("p", "meta", "Its files couldn't be read. " + (err.answered ? err.message : ""))));
   get("/api/issue" + query).then(found => {
     if (opened !== mine) return;
     if (found.problem) return issue.lastChild.replaceWith(el("p", "meta", found.problem));
-    issue.replaceChildren(...shown("The issue as it is now", found.text));
-    if (found.url) shut.before(link(found.url, "Open the issue", ""));
+    issue.replaceChildren(...region("The issue as it is now", found.text));
+    if (found.url) close.before(link(found.url, "Open the issue", ""));
   }).catch(err => issue.lastChild.replaceWith(el("p", "meta", "It couldn't be read. " + (err.answered ? err.message : ""))));
 }
 $("box").addEventListener("close", () => {
@@ -223,7 +298,17 @@ async function look() {
   clearTimeout(timer);
   timer = setTimeout(look, EVERY);
 }
-$("repo").onchange = draw;
+$("repo").onchange = () => {
+  if ([...$("into").options].some(o => o.value === $("repo").value)) $("into").value = $("repo").value;
+  draw();
+};
+$("add").onsubmit = event => {
+  event.preventDefault();
+  const number = /^\s*#?([1-9]\d{0,9})\s*$/.exec($("num").value);
+  if (!number) return did("Type an issue's number first, such as 47.");
+  $("num").value = "";
+  ask($("into").value, "label", Number(number[1]));
+};
 narrow.addEventListener("change", () => state && draw());
 document.addEventListener("visibilitychange", look);
 addEventListener("hashchange", () => location.reload());  // a new start's address, pasted into this tab

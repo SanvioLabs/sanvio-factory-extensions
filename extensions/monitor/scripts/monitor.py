@@ -6,7 +6,11 @@
 
 It reads .loop/status.json, and each project's own when the projects extension is on. While the page is open it also
 asks the tracker what's ready and what's blocked, and the code host whether the pull requests it shows were merged,
-once a minute at most. It changes nothing: it has no way to label, comment, merge, start or stop.
+once a minute at most.
+
+It can do four things, each only after a yes to a message that says what will happen: put an issue on the loop, try a
+blocked one again, start a loop and stop one. Both of the first show the issue's whole text, and a yes counts for that
+text only. It never comments, merges or edits, and nothing it reads can press a button.
 
 The page is served on 127.0.0.1 only, and each request needs the key made when this started. Everything it shows from
 an issue, an agent or a file is shown as plain text. docs/monitor.md has more.
@@ -43,6 +47,12 @@ ASK_EVERY = 60  # seconds between two looks at the tracker and the code host
 ISSUE_KEPT = 60  # seconds one issue's text is kept, so opening a card twice asks once
 ASK_SECONDS = 30  # how long one question may take
 SHOWN = 200000  # characters of one file a card shows
+ACTIONS = ("label", "start", "stop")  # all a page may ask for. label is for a new issue and a blocked one
+OFFER_SECONDS = 1800  # how long a message waits for its yes: long enough to read a long issue
+OFFERS = 50  # messages kept waiting at once, the newest
+DRY_RUN_SECONDS = 90
+# Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see.
+UNSEEN = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
 # What a card opens from .loop/issue-<N>/, and nothing else there: title, file, whether its end matters most.
 FILES = (("Plan", "plan.md", False), ("Tests", "test-output.txt", True), ("Review", "review.md", False),
          ("Changes", "diff.patch", False), ("The issue, as the loop read it", "ticket.md", False))
@@ -94,6 +104,25 @@ def web_link(text):
 def quiet():
     """subprocess's arguments for a command that opens no console window on Windows."""
     return {"creationflags": subprocess.CREATE_NO_WINDOW} if loop.on_windows() else {}
+
+
+def apart():
+    """The same, for one that goes on when this ends: in a process group of its own."""
+    group = loop.own_group()
+    if loop.on_windows():
+        group["creationflags"] |= subprocess.CREATE_NO_WINDOW
+    return group
+
+
+def message(title, *says, **more):
+    """What a person is shown: a title, paragraphs, and with a code, the button that says yes to it."""
+    return dict({"title": title, "says": [line for line in says if line]}, **more)
+
+
+def as_text(found):
+    """An issue's text and every comment, as written."""
+    return "\n\n---\n\n".join([found["body"].strip() or "(no text)"] + [
+        "{} on {}:\n{}".format(c["author"] or "Someone", c["at"][:10], c["body"].strip()) for c in found["comments"]])
 
 
 def asker(folder):
@@ -256,9 +285,11 @@ def card(number, title, row, running, status, seen, now, shift=0.0):
 class Repo:
     """One loop the page shows: the factory's own, or a project's."""
 
-    def __init__(self, key, name, root, folder, cfg, command, problem=None):
+    def __init__(self, key, name, root, folder, cfg, command, problem=None, home=None):
         self.key, self.name, self.root, self.dir = key, name, Path(root), Path(folder)
+        self.home = Path(home or root)  # the factory, whose scripts run every loop
         self.cfg, self.command, self.problem = cfg, command, problem
+        self.acting = threading.Lock()  # around one yes
         self.lock = threading.Lock()  # around what a request and the asking thread both change
         self.status, self.shift, self.wrote = {}, 0.0, None
         self.read_at = None  # when status.json was last read whole
@@ -266,13 +297,17 @@ class Repo:
         self.seen, self.asking, self.asked = Seen(), False, None
         self.failed, self.good = {}, {}  # {tracker or code_host: why}, {the same: when it last answered}
         self.texts = {}  # {number: (when, what the tracker said)}
-        self.tracker = self.code_host = self.me = None
+        self.tracker = self.code_host = self.labeller = self.me = None
         if cfg is not None:
             for kind in ("tracker", "code_host"):
                 try:
                     setattr(self, kind, looks_only(adapters.load(kind, cfg.get(kind, "github"), asker(self.root), cfg)))
                 except adapters.AdapterError as err:
                     self.problem = self.problem or str(err)
+        # The one adapter that can change an item, used by relabel() alone. None when this tracker can't show an issue
+        # whole, since nothing is labelled unread.
+        if self.tracker and type(self.tracker).item is not adapters.repo.Tracker.item:
+            self.labeller = adapters.load("tracker", cfg.get("tracker", "github"), asker(self.root), cfg)
 
     def read(self):
         """Read status.json. One that can't be read leaves the last one, and says so."""
@@ -355,18 +390,20 @@ class Repo:
                 self.seen.prs[link] = state
 
     def loop_says(self, running, cards, now):
-        """One sentence on the loop, and the command that goes with it."""
-        run, stop = "./factory " + self.command.format("run"), "./factory " + self.command.format("stop")
+        """One sentence on the loop, and a command to type where the page can't offer a button."""
+        run = "./factory " + self.command.format("run")
         if running is None:
             last = " It last wrote {} ago.".format(ago(now - self.wrote)) if self.wrote else ""
             return ("can't tell if it's running: it may be in a container or on another machine, or have died "
                     "there." + last), "Only if you're sure it isn't running: " + run
         if not running:
-            return "not running" if self.wrote else "not run yet", "To start it: " + run
+            waiting = sum(c["column"] == "waiting" for c in cards)
+            return ("not running" if self.wrote else "not run yet") + (", so {} can't move until you start it".format(
+                "the issue that's waiting" if waiting == 1 else "the {} issues waiting".format(waiting)) if waiting else ""), ""
         if (self.dir / "STOP").exists():
             return "stopping at its next step", ""
         on = next((c["number"] for c in cards if c["kind"] == "now"), None)
-        return "working on #{}".format(on) if on else "looking for work", "To stop it at its next step: " + stop
+        return "working on #{}".format(on) if on else "looking for work", ""
 
     def problems(self, now):
         """What couldn't be read, each with the last time it could."""
@@ -391,7 +428,9 @@ class Repo:
         for one in cards:
             one["repo"] = self.key
         return {"key": self.key, "name": self.name, "running": running, "says": says, "command": command,
-                "problems": self.problems(now)}, cards
+                "problems": self.problems(now), "labels": self.labeller is not None,
+                "start": running is False and self.cfg is not None and not self.problem,
+                "stop": running is True and not (self.dir / "STOP").exists()}, cards
 
     def files(self, number):
         """What the loop kept on one issue, from the fixed list and never through a link."""
@@ -426,11 +465,165 @@ class Repo:
             return {"problem": "The tracker failed ({}).".format(type(err).__name__)}
         if found is None:
             return {"problem": "This factory's tracker can't give one issue's text yet."}
-        said = [found["body"].strip() or "(no text)"] + [
-            "{} on {}:\n{}".format(c["author"] or "Someone", c["at"][:10], c["body"].strip()) for c in found["comments"]]
-        answer = {"text": "\n\n---\n\n".join(said)[:SHOWN], "url": web_link(found.get("url"))}
+        answer = {"text": as_text(found)[:SHOWN], "url": web_link(found.get("url"))}
         self.texts[number] = (time.monotonic(), answer)
         return answer
+
+    # What a person can say yes to. Each offer_ gives (a message, what the yes is for), the second None when there's
+    # nothing to say yes to. Each do_ is that yes, and looks again first.
+
+    def whole(self, number):
+        """(the issue as an agent would get it, its open sub-issues), read now."""
+        found = self.tracker.item(number)
+        if found is None:
+            raise adapters.AdapterError("read #{}: this factory's tracker can't show one issue whole".format(number))
+        if self.cfg.get("fields"):  # the loop hands these to its agents as part of the ticket
+            found = dict(found, body=loop.with_fields(found["body"], self.tracker.fields(number), self.cfg["fields"]))
+        return found, [kid for kid in self.tracker.children(number) if kid["state"] == "open"]
+
+    def offer_label(self, number, changed=False):
+        name = "#{}".format(number)
+        try:
+            found, kids = self.whole(number)
+            self.me = self.me or self.tracker.me()
+        except adapters.AdapterError as err:
+            return message("{} can't be read".format(name), str(err), "Nothing was changed."), None
+        row, state = next((row for n, row in rows_of(self.status) if n == number), {}), loop.running(self.dir)
+        blocked = adapters.repo.has_marker(found, self.cfg, "blocked_label")
+        title, nothing = "{} {}".format(name, found["title"]), "Nothing was changed."
+        if found["state"] != "open":
+            return message(title, "It's closed, so the loop won't take it.", nothing), None
+        if row.get("state") == "working" and state is not False:
+            return message(title, "The loop is working on it, or was when it last wrote.", nothing), None
+        if adapters.repo.has_marker(found, self.cfg, "ready_label") and not blocked:
+            return message(title, "It's on the loop already.", self.idle(state), nothing), None
+        text = as_text(found) + "".join("\n\n=== Sub-issue #{}: {} ===\n\n{}".format(
+            kid["number"], kid["title"], kid["body"].strip() or "(no text)") for kid in kids)
+        says = ["It changed since you read it, so nothing was labelled. This is how it reads now."] if changed else []
+        if blocked:
+            why = str(row.get("note") or "") if row.get("state") == "blocked" else ""
+            says.append("It stopped because: " + why if why else
+                        "The reason it stopped isn't on this machine. Its comments, below, may say.")
+            says.append("If it still says the same, it will probably stop again. Edit it first if it needs fixing.")
+        says.append("Read it first: an agent follows this text with nobody watching.")
+        hidden, unseen = text.count("<!--"), len(UNSEEN.findall(found["title"] + text))
+        if hidden:
+            says.append("It has {} its own page doesn't show, in the text below after <!--. An agent reads {}.".format(
+                count(hidden, "hidden comment"), "it" if hidden == 1 else "them"))
+        if unseen:
+            says.append("It has {} that can't be seen. The text below shows where, such as [U+202E].".format(
+                count(unseen, "character")))
+        if kids:
+            says.append("It has {}. The loop works those one at a time, not this issue, so their text is below too, "
+                        "without their comments.".format(count(len(kids), "open sub-issue")))
+        if found["assignees"] and self.me not in found["assignees"]:
+            says.append("It's assigned to {}, so the loop won't take it until that changes.".format(
+                " and ".join(found["assignees"])))
+        if row.get("state") == "pr" and pr_state(row, self.seen) not in ("merged", "closed"):
+            says.append("Its last pull request is still open, so the loop waits until that's merged or closed.")
+        shown = UNSEEN.sub(lambda c: "[U+{:04X}]".format(ord(c.group())), text)
+        yes = "Yes, try it again" if blocked else "Yes, put it on the loop"
+        return message(UNSEEN.sub("", title), *says, text=shown, yes=yes), json.dumps([found, kids], sort_keys=True)
+
+    def do_label(self, number, read):
+        offer, now = self.offer_label(number, changed=True)
+        if now != read:  # its text, its comments or its labels, so what was read isn't what would be labelled
+            return offer, now
+        return self.relabel(number, json.loads(read)[0]), None
+
+    def relabel(self, number, found):
+        remove = [self.cfg["blocked_label"]] if adapters.repo.has_marker(found, self.cfg, "blocked_label") else []
+        try:
+            self.labeller.mark(number, add=[self.cfg["ready_label"]], remove=remove)
+        except adapters.AdapterError as err:
+            return message("#{}'s labels may be half changed".format(number), str(err),
+                           "Look at the issue before you try again.")
+        finally:
+            self.asked = None  # so the board asks the tracker at its next look
+            self.texts.pop(number, None)
+        return message("#{} is waiting for the loop".format(number), self.idle(loop.running(self.dir)), done=True)
+
+    def idle(self, running):
+        return {True: "", False: "No loop is running on {}, so it waits until you start one.".format(self.name),
+                None: "This page can't tell if a loop is running on {}.".format(self.name)}[running]
+
+    def argv(self, verb, *more):
+        """The command ./factory runs for this loop."""
+        script, name = ("loop.py", []) if self.key == "." else ("projects.py", [self.name])
+        return [sys.executable, str(self.home / "scripts" / script), verb] + name + list(more)
+
+    def would_take(self):
+        """(what the loop would take first, None), or (None, why it can't start), from the loop's own dry run."""
+        try:
+            done = subprocess.run(self.argv("run", "--dry-run"), cwd=str(self.home), capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=DRY_RUN_SECONDS, stdin=subprocess.DEVNULL,
+                                  **quiet())
+        except (OSError, subprocess.TimeoutExpired):
+            return None, "The loop's dry run didn't finish, so the page can't say what it would take."
+        lines = done.stdout.splitlines()
+        for line in lines:
+            found = re.match(r'^\S+ INFO #(\d+) DISCOVER would pick "(.*)"$', line)
+            if found:
+                return "It takes #{} first, \"{}\", then every other issue that's ready.".format(*found.groups()), None
+        why = [re.sub(r"^(?:-|#\d+) ", "", line.split(" ERROR ", 1)[1]) for line in lines if re.match(r"^\S+ ERROR ", line)] or done.stderr.splitlines()
+        if why or done.returncode:
+            return None, (why[-1][:300] if why else "It can't start. Run ./factory check to see why.")
+        return "Nothing is ready now, so it looks again every {} seconds until something is.".format(
+            self.cfg.get("poll_seconds")), None
+
+    def offer_start(self, _number=None):
+        running, title = loop.running(self.dir), "Start the loop on {}?".format(self.name)
+        if running is not False:
+            return message(title, "It's running already." if running else
+                           "This page can't tell if it's running, and two at once could work the same issue."), None
+        if self.cfg is None or self.problem:
+            return message(title, self.problem), None
+        takes, why = self.would_take()
+        if why:
+            return message("The loop on {} can't start".format(self.name), why), None
+        return message(title, takes, "It uses your model account, and keeps going until you stop it, even with this page "
+                                     "closed.", yes="Yes, start it"), "start"
+
+    def do_start(self, _number, _read):
+        if loop.running(self.dir) is not False:
+            return self.offer_start()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with open(self.dir / "monitor-run.txt", "w", encoding="utf-8") as out:
+            try:
+                proc = subprocess.Popen(self.argv("run"), cwd=str(self.home), stdin=subprocess.DEVNULL, stdout=out,
+                                        stderr=subprocess.STDOUT, **apart())
+            except OSError as err:
+                return message("The loop on {} didn't start".format(self.name), type(err).__name__), None
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            threading.Thread(target=proc.wait, daemon=True).start()  # collected when it ends, so its pid isn't kept
+            return message("The loop on {} is running".format(self.name), done=True), None
+        said, _ = read_plain(self.dir, self.dir, "monitor-run.txt")
+        return message("The loop on {} ended as soon as it started".format(self.name),
+                       (said or "").strip()[-600:] or "It said nothing."), None
+
+    def offer_stop(self, _number=None):
+        title = "Stop the loop on {}?".format(self.name)
+        if not loop.running(self.dir):
+            return message(title, "It isn't running."), None
+        on = next((n for n, row in rows_of(self.status) if row.get("state") == "working"), None)
+        return message(title, "It's working on #{}. That issue keeps its label, so the loop takes it again when you "
+                              "start it.".format(on) if on else "", "It ends at its next step, which can take a while.",
+                       yes="Yes, stop it"), "stop"
+
+    def do_stop(self, _number, _read):
+        if not loop.running(self.dir):
+            return self.offer_stop()
+        try:
+            code = subprocess.run(self.argv("stop"), cwd=str(self.home), capture_output=True, timeout=30,
+                                  stdin=subprocess.DEVNULL, **quiet()).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            code = 1
+        if code:
+            return message("The loop on {} may not have been told to stop".format(self.name),
+                           "Type ./factory " + self.command.format("stop")), None
+        return message("The loop on {} stops at its next step".format(self.name), done=True), None
 
 
 def read_plain(base, folder, name):
@@ -438,7 +631,7 @@ def read_plain(base, folder, name):
     a folder that is one, could show any file on this machine."""
     path = folder / name
     try:
-        if path.resolve(strict=True) != base.resolve() / folder.name / name or not stat.S_ISREG(path.lstat().st_mode):
+        if path.resolve(strict=True) != base.resolve() / folder.relative_to(base) / name or not stat.S_ISREG(path.lstat().st_mode):
             return None, 0
         return path.read_text(encoding="utf-8", errors="replace"), path.stat().st_mtime
     except (OSError, RuntimeError):  # RuntimeError: a link to itself, before Python 3.13
@@ -454,6 +647,7 @@ class Monitor:
         self.root = Path(root or ROOT)
         self.lock = threading.Lock()
         self.known, self.repos = None, []
+        self.offers = {}  # {code: (repo's key, action, number, what was read, when)}, each good for one yes
 
     def projects(self):
         """(the projects extension's module, the names of the clones it runs), or (None, []) without it."""
@@ -492,7 +686,7 @@ class Monitor:
             except Exception as err:  # one project's settings mustn't take the page down
                 cfg, why = None, "Its settings can't be read ({}).".format(type(err).__name__)
             repos.append(Repo(name, name, self.root / "projects" / name, module.state_dir(self.root, name), cfg,
-                              "projects {} " + name, why))
+                              "projects {} " + name, why, self.root))
         return repos
 
     def current(self):
@@ -513,6 +707,35 @@ class Monitor:
             repos.append(about)
             cards += found
         return {"repos": repos, "cards": cards}
+
+    def ask(self, key, action, number):
+        """The message a person reads before a yes, with the code that yes needs. None for what isn't on offer."""
+        repo = self.repo(key)
+        if repo is None or action not in ACTIONS or (action == "label" and repo.labeller is None):
+            return None
+        repo.read()
+        return self.offer(repo, action, number, *getattr(repo, "offer_" + action)(number))
+
+    def offer(self, repo, action, number, said, read):
+        if read is None:
+            return said
+        code = secrets.token_urlsafe(16)
+        with self.lock:
+            self.offers[code] = (repo.key, action, number, read, time.monotonic())
+            for old in list(self.offers)[:-OFFERS]:
+                del self.offers[old]
+        return dict(said, code=code)
+
+    def yes(self, code):
+        """Do what one message offered, once. What it says next can be another offer, when things have changed."""
+        with self.lock:
+            key, action, number, read, at = self.offers.pop(code, (None, None, None, None, 0.0))
+        repo = self.repo(key) if key is not None else None
+        if repo is None or time.monotonic() - at > OFFER_SECONDS:
+            return message("That question isn't open any more", "Nothing was changed. Ask again.")
+        repo.read()
+        with repo.acting:  # one at a time, so two yeses to Start can't both find nothing running
+            return self.offer(repo, action, number, *getattr(repo, "do_" + action)(number, read))
 
 
 # -- the page's server -----------------------------------------------------
@@ -571,6 +794,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(500, {"error": "Something went wrong. The terminal running this has the error."})
         return self.reply(200, found)
 
+    def do_POST(self):
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        # Read before any answer: closing on unread bytes can lose the answer on Windows.
+        body = self.rfile.read(size) if 0 < size <= 2000 else b""
+        if not self.allowed():
+            return None
+        monitor, found = self.server.monitor, None
+        try:
+            asked = json.loads(body.decode("utf-8"))
+            if self.path == "/api/yes" and set(asked) == {"code"} and isinstance(asked["code"], str):
+                found = monitor.yes(asked["code"])
+            elif self.path == "/api/ask" and set(asked) == {"repo", "action", "number"} and \
+                    all(isinstance(asked[k], str) for k in ("repo", "action")) and \
+                    (number_of(asked["number"]) if asked["action"] == "label" else asked["number"] is None):
+                found = monitor.ask(asked["repo"], asked["action"], asked["number"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        except Exception as err:  # one bad answer mustn't leave the page waiting
+            print("ERROR {}: {}".format(type(err).__name__, err), file=sys.stderr)
+            return self.reply(500, {"error": "Something went wrong. The terminal running this has the error."})
+        return self.reply(200, found) if found else self.reply(400, {"error": "That isn't something this page can do."})
+
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
@@ -615,8 +863,8 @@ def main(argv=None):
     except (OSError, OverflowError):
         print("ERROR port {} can't be used. Leave --port out to take a free one.".format(args.port), file=sys.stderr)
         return 1
-    print("The monitor is at {}\nKeep that address to yourself: it shows your issues and code. Ctrl-C ends this; the "
-          "loop isn't touched.".format(server.address()), flush=True)
+    print("The monitor is at {}\nKeep that address to yourself: it shows your issues and code, and can start "
+          "the loop. Ctrl-C ends this; a loop it started keeps going.".format(server.address()), flush=True)
     if not args.no_open:
         webbrowser.open(server.address())
     try:
