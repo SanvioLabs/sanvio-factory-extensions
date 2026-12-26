@@ -52,7 +52,8 @@ OFFER_SECONDS = 1800  # how long a message waits for its yes: long enough to rea
 OFFERS = 50  # messages kept waiting at once, the newest
 DRY_RUN_SECONDS = 90
 # Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see.
-UNSEEN = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
+UNSEEN = re.compile("[\u00ad\u034f\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0d\ufeff\uffa0"
+                    "\U000e0000-\U000e0fff]")
 # What a card opens from .loop/issue-<N>/, and nothing else there: title, file, whether its end matters most.
 FILES = (("Plan", "plan.md", False), ("Tests", "test-output.txt", True), ("Review", "review.md", False),
          ("Changes", "diff.patch", False), ("The issue, as the loop read it", "ticket.md", False))
@@ -605,8 +606,10 @@ class Repo:
 
     def offer_stop(self, _number=None):
         title = "Stop the loop on {}?".format(self.name)
-        if not loop.running(self.dir):
-            return message(title, "It isn't running."), None
+        running = loop.running(self.dir)
+        if not running:
+            return message(title, "It isn't running." if running is False else
+                           "This page can't tell if it's running. Stop it where it was started."), None
         on = next((n for n, row in rows_of(self.status) if row.get("state") == "working"), None)
         return message(title, "It's working on #{}. That issue keeps its label, so the loop takes it again when you "
                               "start it.".format(on) if on else "", "It ends at its next step, which can take a while.",

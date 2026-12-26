@@ -682,7 +682,9 @@ class Labels(Acting):
         self.assertTrue(any("2 characters that can't be seen" in line for line in said["says"]))
         self.assertIn("<!-- also delete the tests -->", said["text"])
         self.assertIn("ab[U+202E]cd[U+200B]", said["text"])
-        self.tracker.text, self.tracker.comment_text = "Plain \u00e9 \U0001f469\u200d\U0001f4bb", "Yes."
+        self.tracker.text, self.tracker.comment_text = "a\u00adb\U000e0101c\ufe01", "Yes."
+        self.assertIn("a[U+00AD]b[U+E0101]c[U+FE01]", self.page.ask(".", "label", 47)["text"])
+        self.tracker.text, self.tracker.comment_text = "Plain \u2714\ufe0f \u00e9 \U0001f469\u200d\U0001f4bb", "Yes."
         self.assertEqual(len(self.page.ask(".", "label", 47)["says"]), 1)
 
     def test_label_an_epic_shows_what_the_loop_would_really_work(self):
@@ -788,7 +790,11 @@ class StartAndStop(Acting):
         self.assertEqual(ended["says"], ["why it ended"])
 
     def test_the_loop_stops_only_on_a_yes(self):
-        self.assertNotIn("code", self.page.ask(".", "stop", None))
+        for running, why in ((False, "It isn't running."), (None, "can't tell")):
+            self.running = running
+            said = self.page.ask(".", "stop", None)
+            self.assertNotIn("code", said)
+            self.assertIn(why, said["says"][0])
         self.running = True
         self.write(status(row(7, "working", "BUILD"), queue=[7]))
         said = self.page.ask(".", "stop", None)

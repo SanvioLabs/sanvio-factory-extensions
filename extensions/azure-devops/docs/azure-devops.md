@@ -107,4 +107,6 @@ Repositories > the repository > Policies.
   Microsoft's docs don't say so outright.
 - **Status check policies.** A required status check isn't counted as a
   check yet, only build validations.
+- **Reading comments.** The `monitor` page's buttons read a work item's
+  comments through a preview version of Microsoft's API.
 - **Policy count.** The first 1,000 policies in the project are read.
