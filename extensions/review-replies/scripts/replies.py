@@ -513,7 +513,10 @@ def main(argv=None):
                         replies.loop.log("ERROR", str(err))  # the others still get their turn
                         failed = True
         finally:
-            (replies.dir / "lock").unlink(missing_ok=True)
+            if hasattr(replies.loop, "release_lock"):  # from 2027.01 the loop holds more than the file
+                replies.loop.release_lock()
+            else:
+                (replies.dir / "lock").unlink(missing_ok=True)
     except (Refused, adapters.AdapterError) as err:
         print("ERROR {}".format(err), file=sys.stderr)
         return 1
