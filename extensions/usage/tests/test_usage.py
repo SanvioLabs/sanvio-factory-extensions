@@ -161,6 +161,36 @@ class Report(Case):
         self.assertEqual(path.read_text(encoding="utf-8"), "my,own,sheet\n")
 
 
+class Odd(Case):
+    def test_report_survives_a_record_with_the_wrong_kinds_of_value(self):
+        self.record(session=["a"], model={"b": 1}, repo=7, step=None, input=10 ** 400, issue="12", ok="yes")
+        with (self.root / ".loop" / "usage.jsonl").open("a", encoding="utf-8") as lines:
+            lines.write("[" * 100000 + "\n" + json.dumps({"v": 1, "time": "2999"}) + "\n")
+        for args in ([], ["--by", "issue"], ["--issue", "12"], ["--compare"], ["prices"], ["--csv", str(self.root / "a.csv")]):
+            with self.subTest(args=args):
+                self.say(*args)
+        self.assertIn("Skipped 2 lines", self.say())
+        self.assertIn("1 to 36500", self.say("--days", "1000000", code=1))
+
+    def test_report_prints_no_name_that_could_forge_a_line(self):
+        self.record(model="big\nTotal: 0 sessions, $0.00", step="\x1b[2Jbuild", repo="\ud800")
+        said = self.say("--by", "step") + self.say() + self.say("--by", "repo")
+        self.assertNotIn("$0.00", said)
+        self.assertNotIn("\x1b", said)
+        self.say("--csv", str(self.root / "a.csv"))
+
+    def test_report_dates_the_prices_wherever_an_estimate_is(self):
+        self.record()
+        self.record(reported_usd=1.0)
+        self.assertIn("checked " + LIST["checked"], self.say("--compare"))
+        path = self.root / "a.csv"
+        self.say("--csv", str(path))
+        with path.open(encoding="utf-8", newline="") as lines:
+            rows = list(csv.DictReader(lines))
+        self.assertEqual(sorted((row["cost_kind"], row["prices_checked"]) for row in rows),
+                         [("estimated", LIST["checked"]), ("reported", "")])
+
+
 class Estimates(Case):
     def test_prices_a_mostly_cached_session_the_same_from_both_ways_of_counting(self):
         codex = self.record(agent="codex", input=10, cache_read=3000, cache_write=400, output=200)
@@ -227,6 +257,7 @@ class Budget(Case):
         import adapters
         with mock.patch.dict(sys.modules):
             cost = adapters.load("cost", "usage", None, {})
+        self.assertEqual(cost.checked, usage.price_list(self.root)[0]["checked"])
         self.assertAlmostEqual(cost.estimate(self.record()), 3)
         self.assertEqual(cost.estimate(self.record(reported_usd=0.5)), 0.5)
         self.assertIsNone(cost.estimate(self.record(**NOTHING)))

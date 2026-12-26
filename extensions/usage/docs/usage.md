@@ -35,12 +35,17 @@ To count those too:
 It reads the files those tools already keep on your machine, each time you ask for
 a report. It counts sessions you started in this factory's folder or in a project
 under it, and only what they used after you turned it on. It takes how many tokens,
-which model, the session's ID, the folder and the time, and never what was said.
+which model, the session's ID, the folder, the time and how it was started, and
+never what was said.
 
 - The loop's own sessions are in those files too. They're left out, so nothing
-  counts twice.
-- Neither tool promises its file format. If a file can't be read, the report says
-  how many it skipped.
+  counts twice. So is any session nobody was sitting at, such as your own script
+  that runs `claude -p` or `codex exec`.
+- Neither tool promises its file format. If some of a file can't be read, the
+  report says how many files that was.
+- Claude Code names a session's folder after where it started. If a folder beside
+  your factory has a name that starts the same, such as `factory-old`, its files are
+  opened only as far as the line that says where the session began.
 - Your own sessions have no issue, step or repo, and Claude Code's files give no
   dollars, so their cost is always an estimate.
 - No other agent's own sessions are read.

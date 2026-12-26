@@ -7,7 +7,8 @@ from adapters.cost import Cost
 class Cost(Cost):
     def __init__(self, run, cfg):
         super().__init__(run, cfg)
-        self.models = usage.price_list()[1]
+        listed, self.models = usage.price_list()
+        self.checked = listed["checked"]
 
     def estimate(self, record):
         return usage.cost(record, self.models)[1]

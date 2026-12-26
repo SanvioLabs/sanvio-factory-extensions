@@ -20,7 +20,6 @@ docs/usage.md has more.
 import argparse
 import csv
 import json
-import math
 import re
 import sys
 from collections import Counter
@@ -32,6 +31,7 @@ import usage_sessions  # noqa: E402 (beside this file)
 
 ROOT = Path(__file__).resolve().parent.parent
 PRICES = Path(__file__).resolve().parent / "usage_prices.json"
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 VERSION = 1  # of a record, as the loop writes it
 STALE = 60  # days after which the price list gets a warning
 COUNTS = ("input", "cache_read", "cache_write", "output")
@@ -46,8 +46,7 @@ class Refused(Exception):
 
 
 def amount(value):
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) \
-        and value >= 0 else None
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 10 ** 15 else None
 
 
 # -- prices --------------------------------------------------------------------
@@ -117,6 +116,19 @@ def cost(record, models):
 # -- records -------------------------------------------------------------------
 
 
+def clean(found):
+    """A record's known fields, each the kind of value it should be, or None. A name with a line break or a colour code
+    in it could make the report say something else."""
+    kept = {name: amount(found.get(name)) for name in COUNTS + ("cache_write_1h", "reported_usd", "credits", "seconds")}
+    for name in ("issue", "round"):
+        kept[name] = found.get(name) if isinstance(amount(found.get(name)), int) else None
+    for name in ("time", "who", "session", "repo", "step", "agent", "model"):
+        value = found.get(name)
+        kept[name] = value if isinstance(value, str) and len(value) <= 200 and value.isprintable() else None
+    kept["ok"] = found.get("ok") if isinstance(found.get("ok"), bool) else None
+    return kept
+
+
 def files(root):
     state = Path(root) / ".loop"
     return [path for path in [state / "usage.jsonl"] + sorted(state.glob("projects/*/usage.jsonl")) if path.is_file()]
@@ -131,11 +143,12 @@ def records(root, days=30, now=None):
             for line in lines:
                 try:
                     found = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     found = None
-                if not isinstance(found, dict) or found.get("v") != VERSION or not isinstance(found.get("time"), str):
+                if not isinstance(found, dict) or found.get("v") != VERSION or not TIME.fullmatch(str(found.get("time"))):
                     skipped += bool(line.strip())
                     continue
+                found = clean(found)
                 if found.get("session"):
                     taken.add(found["session"])  # older than asked for too, so it's never taken for a person's
                 if found["time"] >= oldest:
@@ -268,7 +281,7 @@ def unread(skipped):
     if lines:
         print("Skipped {} line{} this version can't read.".format(lines, "" if lines == 1 else "s"))
     if sessions:
-        print("Skipped {} of your own session files, which this version can't read.".format(sessions))
+        print("{} of your own session files couldn't be read in full, so your own figures may be low.".format(sessions))
 
 
 def own_sessions(root, turn):
@@ -291,7 +304,7 @@ def age(listed, today=None):
               "loop.json can correct a price.".format(days))
 
 
-def compare(found, models):
+def compare(found, models, listed):
     counts, left, used, hour = Counter(), 0, set(), 0
     for record in found:
         if any(amount(record.get(name)) is None for name in COUNTS):
@@ -307,8 +320,8 @@ def compare(found, models):
     mine = [rates_for(model, models) for model in used]
     rows = [[model, dollars(at(counts, rates, hour)), "used here" if any(rates is one for one in mine) else ""]
             for model, rates in sorted(models.items(), key=lambda item: (at(counts, item[1], hour), item[0]))]
-    print("The same {} tokens in, {} read from the cache, {} written to it and {} out, at each model's prices:\n".format(
-        *(tokens(counts[name]) for name in COUNTS)))
+    print("The same {} tokens in, {} read from the cache, {} written to it and {} out, at each model's prices, "
+          "checked {}:\n".format(*[tokens(counts[name]) for name in COUNTS] + [listed["checked"]]))
     print("\n".join(table(["model", "cost", ""], rows)))
     print("\nA guide, not a forecast: another model would use a different number of tokens for the same work, and may "
           "need more rounds.")
@@ -331,8 +344,8 @@ def cell(value):
     return "'" + value if isinstance(value, str) and value[:1] in "=+-@\t\r" and value else value
 
 
-def write_csv(found, models, path):
-    head = list(COLUMNS) + ["cost_usd", "cost_kind"]
+def write_csv(found, models, path, listed):
+    head = list(COLUMNS) + ["cost_usd", "cost_kind", "prices_checked"]
     path = Path(path)
     try:
         if path.exists():
@@ -345,7 +358,8 @@ def write_csv(found, models, path):
             for record in found:
                 kind, value, _ = cost(record, models)
                 lines.writerow([cell(record.get(name)) for name in COLUMNS] + [
-                    "" if value is None else "{:.6f}".format(value), kind])
+                    "" if value is None else "{:.6f}".format(value), kind,
+                    listed["checked"] if kind == "estimated" else ""])
     except (OSError, UnicodeDecodeError) as error:
         raise Refused("couldn't write {}: {}".format(path, getattr(error, "strerror", None) or "it isn't a report"))
     print("Wrote {} line{} to {}.".format(len(found), "" if len(found) == 1 else "s", path))
@@ -368,8 +382,8 @@ def main(argv=None, root=ROOT):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     try:
-        if args.days < 1:
-            raise Refused("--days takes 1 or more")
+        if not 1 <= args.days <= 36500:
+            raise Refused("--days takes 1 to 36500")
         if args.turn and args.what != "sessions":
             raise Refused("on and off go with sessions: ./factory usage sessions {}".format(args.turn))
         if args.what == "sessions":
@@ -389,9 +403,9 @@ def main(argv=None, root=ROOT):
                 print("The loop keeps them from version 2027.02 of the factory on, each time it runs an agent.")
             unread(skipped)
         elif args.csv:
-            write_csv(found, models, args.csv)
+            write_csv(found, models, args.csv, listed)
         elif args.compare:
-            compare(found, models)
+            compare(found, models, listed)
         else:
             groups = [args.by] if args.by else ["agent", "model"]
             if len({record.get("who") == "me" for record in found}) > 1 and "who" not in groups:

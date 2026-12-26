@@ -43,12 +43,12 @@ class Case(unittest.TestCase):
         found, self.skipped = usage_sessions.own(self.root, set(taken))
         return found
 
-    def claude(self, session, messages, cwd=None, helper=None, folder=None):
+    def claude(self, session, messages, cwd=None, helper=None, folder=None, how="cli"):
         cwd = str(cwd or self.root)
         place = self.home / ".claude" / "projects" / (folder or re.sub(r"[^A-Za-z0-9]", "-", cwd))
         path = place / session / "subagents" / (helper + ".jsonl") if helper else place / (session + ".jsonl")
         path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [{"type": "summary", "summary": SAID}, {"type": "user", "cwd": cwd, "message": {"content": SAID}}]
+        lines = [{"type": "summary", "summary": SAID}, {"type": "user", "cwd": cwd, "entrypoint": how, "message": {"content": SAID}}]
         for ident, minutes, counts, more in messages:
             fresh, read, written, out = counts
             lines.append(dict({"type": "assistant", "cwd": cwd, "sessionId": session, "timestamp": ago(minutes), "message": {
@@ -115,6 +115,19 @@ class Claude(Case):
         self.claude("one", [("m1", 30, (0, 0, 0, 0), {"model": "<synthetic>"})])
         self.assertEqual((self.own(), self.skipped), ([], 0))
 
+    def test_claude_sessions_nobody_was_sitting_at_are_left_out(self):
+        self.claude("cut-short", [("m1", 30, (5, 0, 0, 7), {})], how="sdk-cli")  # the loop's, and it never said its id
+        self.assertEqual((self.own(), self.skipped), ([], 0))
+        # A person's session that carries on from the loop's copies what it said. That part is still the loop's.
+        self.claude("mine", [("m1", 30, (5, 0, 0, 7), {}), ("m2", 9, (1, 0, 0, 2), {})])
+        self.assertEqual([(record["session"], self.counts(record)) for record in self.own()], [("mine", (1, 0, 0, 2))])
+
+    def test_claude_a_part_that_cant_be_read_is_said_and_the_rest_counts(self):
+        path = self.claude("one", [("m1", 30, (5, 0, 0, 7), {}), ("m2", 9, (1, 0, 0, -2), {})])
+        with path.open("a", encoding="utf-8") as lines:
+            lines.write('{"assistant": ' + "[" * 100000 + "\n")
+        self.assertEqual(([self.counts(record) for record in self.own()], self.skipped), ([(5, 0, 0, 7)], 1))
+
     def test_claude_sessions_the_loop_ran_are_left_out(self):
         self.claude("LOOP-1", [("m1", 30, (5, 0, 0, 7), {})])
         self.assertEqual(self.own(["loop-1"]), [])
@@ -138,7 +151,21 @@ class Codex(Case):
         self.codex("aa", [("big", 40, (100, 0, 0, 5))], cwd=self.home / "other")
         self.codex("bb", [("big", 40, (100, 0, 0, 5))])
         self.codex("cc", [("big", 40, (100, 0, 0, 5))], session_id="bb")  # a helper of the loop's
+        (self.root / "loop.json").write_text(json.dumps({"worktree_dir": str(self.root / "trees")}), encoding="utf-8")
+        self.codex("ff", [("big", 40, (100, 0, 0, 5))], cwd=self.root / "trees" / "issue-3")
+        self.codex("dd", [("big", 40, (100, 0, 0, 5))], source="exec")  # the loop's, cut short before it said its id
+        self.codex("ee", [("big", 40, (100, 0, 0, 5))], source={"subagent": "x"}, originator="codex_exec")
         self.assertEqual((self.own(["BB"]), self.skipped), ([], 0))
+
+
+    def test_codex_a_changed_format_is_said_and_never_counted_as_nothing(self):
+        path = self.codex("aa", [("big", 40, (100, 0, 0, 5)), ("big", 39, (200, 0, 0, 9))])
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        for name in ("input_tokens", "cached_input_tokens", "output_tokens", "total_token_usage"):
+            with self.subTest(name=name):
+                changed = lines[:4] + [line.replace('"' + name + '"', '"new"') for line in lines[4:]]
+                path.write_text("".join(changed), encoding="utf-8")
+                self.assertEqual((self.own(), self.skipped), ([], 1))
 
 
 class Told(Case):
@@ -161,7 +188,7 @@ class Told(Case):
         changed.write_text(changed.read_text(encoding="utf-8").replace("output_tokens", "out"), encoding="utf-8")
         self.codex("bb", [("big", 40, (100, 0, 0, 5))])
         self.assertEqual(([record["session"] for record in self.own()], self.skipped), (["bb"], 2))
-        self.assertIn("Skipped 2 of your own session files", self.say())
+        self.assertIn("2 of your own session files couldn't be read in full", self.say())
 
     def test_yours_and_the_loops_are_shown_apart_then_added_up(self):
         self.loops("bb")
