@@ -113,6 +113,15 @@ def asker(folder):
     return run
 
 
+def looks_only(side):
+    """The adapter with its ways to change anything taken out. An adapter can change an item as it lists them: Azure
+    Boards' marks one that hides text as blocked, which is for the loop to do, not for a page someone opened."""
+    def refuse(*args, **kwargs):
+        raise adapters.AdapterError("this page only looks, so it changes nothing")
+    side.mark = side.comment = side.create_pr = refuse
+    return side
+
+
 # -- which column ----------------------------------------------------------
 
 class Seen:
@@ -261,7 +270,7 @@ class Repo:
         if cfg is not None:
             for kind in ("tracker", "code_host"):
                 try:
-                    setattr(self, kind, adapters.load(kind, cfg.get(kind, "github"), asker(self.root), cfg))
+                    setattr(self, kind, looks_only(adapters.load(kind, cfg.get(kind, "github"), asker(self.root), cfg)))
                 except adapters.AdapterError as err:
                     self.problem = self.problem or str(err)
 

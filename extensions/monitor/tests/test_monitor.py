@@ -352,6 +352,21 @@ class Asking(Files):
         text = (ROOT / "scripts" / "monitor.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"\.(mark|comment|create_pr)\(|do_POST|do_PUT|do_DELETE", text))
 
+    def test_an_adapter_that_changes_an_item_as_it_lists_them_cant(self):
+        """Azure Boards' does: it marks an item that hides text as blocked, and carries on when it can't."""
+        self.write(status())
+        changed, tracker = [], self.tracker
+        tracker.mark = tracker.comment = lambda *args, **kwargs: changed.append(args)
+
+        def ready():
+            for change in (lambda: tracker.mark(5, add=["loop-blocked"]), lambda: tracker.comment(5, "why")):
+                with contextlib.suppress(adapters.AdapterError):
+                    change()
+            return tracker.items([5])
+        tracker.ready = ready
+        about, found = self.look(self.repo())
+        self.assertEqual((changed, about["problems"], [c["number"] for c in found]), ([], [], [5]))
+
     def test_a_command_that_fails_is_a_code_and_a_line(self):
         run = monitor.asker(self.root)
         self.assertEqual(run([sys.executable, "-c", "print('hi')"])[0], 0)
