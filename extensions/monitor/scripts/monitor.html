@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory monitor</title>
+<!-- Every word from an issue, an agent or a file goes in as text, never as HTML, and a link only as monitor.py gave it. -->
+<style nonce="__NONCE__">
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#f1f3f6);--soft:light-dark(#59616d,#a6afbb);
+--card:light-dark(#fff,#191e26);--line:light-dark(#ccd2da,#343c48);--lane:light-dark(#f2f4f7,#141820);
+--run:light-dark(#0a5cff,#5b93ff);--you:#ffb400;--youlane:light-dark(#fff1cc,#33280b);
+--stop:light-dark(#c71f19,#ff8078);--ok:light-dark(#007a44,#4bc98a)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+header,main,footer{padding-inline:max(2.5vw,16px)}
+header{padding-block:20px 12px}
+.top{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center;justify-content:space-between}
+h1{font-size:32px;line-height:1.05;margin:0;letter-spacing:-.02em}
+h2{font-size:17px;margin:0;display:flex;gap:8px;align-items:baseline}
+h2 span{color:var(--soft);font-weight:400;font-size:15px}
+p{margin:0}
+#loops{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:10px 28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+#loops li{display:grid;grid-template-columns:12px 1fr;gap:2px 10px;align-items:baseline;align-content:start;overflow-wrap:anywhere}
+#loops li>*{grid-column:2}
+#loops .dot{grid-column:1;width:12px;height:12px;border-radius:50%;border:3px solid var(--soft);align-self:start;margin-top:6px}
+#loops .on .dot{border-color:var(--run);background:var(--run)}
+#loops small{color:var(--soft);font-size:14px;min-height:1.45em}
+#loops code{font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+#loops .bad{color:var(--stop)}
+button,select{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 14px}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--run);outline-offset:2px}
+#filter{display:flex;gap:10px;align-items:center}
+#board{display:grid;gap:10px;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.7fr) minmax(0,1fr);align-items:stretch}
+.lane{background:var(--lane);border-radius:12px;padding:0 10px 14px;min-height:430px;overflow:hidden}
+.lane h2{padding:12px 2px}
+.lane .rail{height:8px;margin:0 -10px;background:var(--line)}
+.lane.live .rail{background:var(--run)}
+.lane.you{background:var(--youlane)}.lane.you .rail{background:var(--you)}
+.lane.you h2{font-size:21px}
+.lane ul{list-style:none;margin:0;padding:0}
+.card{display:block;width:100%;text-align:left;font-weight:400;border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.card b{display:block;line-height:1.3;overflow-wrap:anywhere}
+.card b+small{margin-top:4px}
+.card small,.meta{color:var(--soft);font-size:14px;display:block;overflow-wrap:anywhere}
+.card .why{display:block;margin-top:4px;font-size:15px;overflow-wrap:anywhere}
+.card.now{border:2px solid var(--run);padding:9px 11px}
+.tag{font-weight:700}.tag.blocked,.tag.off{color:var(--stop)}.tag.pr,.tag.merged{color:var(--ok)}
+.none{color:var(--soft);font-size:15px;padding:4px 2px}
+footer{color:var(--soft);font-size:14px;padding-block:16px 28px}
+dialog{width:min(760px,calc(100vw - 24px));max-height:88vh;border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:22px;box-shadow:0 20px 60px #0007}
+dialog::backdrop{background:#0009}
+dialog h2{font-size:22px;line-height:1.2;margin-bottom:6px;display:block;overflow-wrap:anywhere}
+dialog h3{font-size:16px;margin:16px 0 4px}
+dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;max-height:260px;overflow:auto}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.acts a{display:inline-flex;align-items:center;min-height:44px;border-radius:8px;padding:8px 14px;font-weight:600;color:inherit;border:1px solid var(--line)}
+.acts a.go{background:var(--run);border-color:var(--run);color:light-dark(#fff,#0e1116)}
+#said{background:var(--ink);color:var(--bg);padding:12px max(2.5vw,16px)}
+#said:empty{display:none}
+@media(max-width:1000px){#board{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
+</style>
+</head>
+<body>
+<div id="said" role="status"></div>
+<header>
+<div class="top"><h1>Factory monitor</h1><div id="filter" hidden><label for="repo">Repo</label><select id="repo"><option value="">All</option></select></div></div>
+<ul id="loops" aria-label="Loops"></ul>
+</header>
+<main id="board"></main>
+<footer>This page only looks: it can't change an issue or the loop. Choose a card for its plan, tests and review.</footer>
+<dialog id="box" aria-labelledby="boxtitle"></dialog>
+<script nonce="__NONCE__">
+"use strict";
+const LANES = [["waiting", "Waiting", "Nothing is waiting."], ["planning", "Planning", "No plan being written."],
+  ["building", "Building", "Nothing being built."], ["checking", "Checking", "Nothing being checked."],
+  ["you", "Needs you", "Nothing needs you right now."], ["done", "Done", "Nothing finished yet."]];
+const EVERY = 2000;
+const $ = id => document.getElementById(id);
+const el = (tag, cls, ...kids) => {
+  const made = document.createElement(tag);
+  if (cls) made.className = cls;
+  made.append(...kids.filter(kid => kid !== null && kid !== undefined));
+  return made;
+};
+// The key comes after the # once, then stays in this tab only, so it isn't left in the address bar or the history.
+if (location.hash.length > 1) {
+  sessionStorage.setItem("monitor-key", location.hash.slice(1));
+  history.replaceState(null, "", "/");
+}
+const KEY = sessionStorage.getItem("monitor-key") || "";
+const narrow = matchMedia("(max-width:1000px)");
+let last = "", state = null, timer = 0, opened = null;
+
+async function get(path) {
+  const answer = await fetch(path, {headers: {"X-Monitor-Key": KEY}});
+  const found = await answer.json();
+  if (!answer.ok) throw Object.assign(new Error(found.error), {answered: true});
+  return found;
+}
+const id = card => card.repo + " " + card.number;
+const nameOf = key => (state.repos.find(repo => repo.key === key) || {}).name || key;
+const many = () => state.repos.length > 1;
+const say = text => { if ($("said").textContent !== text) $("said").textContent = text; };
+
+function cardOf(card) {
+  const made = el("button", "card" + (card.kind === "now" ? " now" : ""),
+    el("small", "", "#" + card.number + (many() ? " in " + nameOf(card.repo) : "")), el("b", "", card.title),
+    card.tag ? el("span", "tag " + card.kind, card.tag) : null,
+    card.why ? el("span", "why", card.why) : null, card.facts ? el("small", "", card.facts) : null);
+  made.type = "button";
+  made.dataset.id = id(card);
+  made.onclick = () => detail(card);
+  return el("li", "", made);
+}
+
+function draw() {
+  const only = $("repo").value, active = document.activeElement, had = active && active.dataset.id;
+  $("loops").replaceChildren(...state.repos.filter(repo => !only || repo.key === only).map(repo => {
+    const [what, command] = repo.command.split(/: (.*)/s);
+    return el("li", repo.running ? "on" : "", el("span", "dot"), el("span", "", el("b", "", repo.name), ": " + repo.says),
+      el("small", "", ...(command ? [what + ": ", el("code", "", command)] : [])),
+      ...repo.problems.map(text => el("small", "bad", text)));
+  }));
+  // Needs you comes first on a narrow screen, in the page itself, so Tab and a screen reader meet it first too.
+  const lanes = narrow.matches ? [LANES[4], ...LANES.filter(lane => lane[0] !== "you")] : LANES;
+  const scrolled = scrollY;
+  $("board").replaceChildren(...lanes.map(([key, name, none]) => {
+    const mine = state.cards.filter(card => card.column === key && (!only || card.repo === only));
+    const live = mine.some(card => card.kind === "now");
+    const title = el("h2", "", name, el("span", "", String(mine.length)));
+    title.id = "lane-" + key;
+    const lane = el("section", "lane" + (key === "you" ? " you" : "") + (live ? " live" : ""), el("div", "rail"), title,
+      mine.length ? el("ul", "", ...mine.map(cardOf)) : el("p", "none", none));
+    lane.setAttribute("aria-labelledby", title.id);
+    return lane;
+  }));
+  scrollTo(scrollX, scrolled);
+  if (had) focusCard(had);
+}
+function focusCard(which) {
+  const again = [...document.querySelectorAll(".card")].find(card => card.dataset.id === which);
+  if (again) again.focus({preventScroll: true});
+}
+
+function repos() {
+  const chosen = $("repo").value, had = [...$("repo").options].slice(1).map(o => o.value + o.text).join("\n");
+  $("filter").hidden = !many();
+  if (had === state.repos.map(repo => repo.key + repo.name).join("\n")) return;
+  const all = $("repo").options[0];
+  $("repo").replaceChildren(all, ...state.repos.map(repo => {
+    const option = el("option", "", repo.name);
+    option.value = repo.key;
+    return option;
+  }));
+  $("repo").value = state.repos.some(repo => repo.key === chosen) ? chosen : "";
+}
+
+const link = (href, text, cls) => {
+  const made = el("a", cls, text);
+  made.href = href;
+  made.target = "_blank";
+  made.rel = "noopener noreferrer";
+  return made;
+};
+
+async function detail(card) {
+  const mine = opened = {id: id(card)}, query = "?repo=" + encodeURIComponent(card.repo) + "&number=" + card.number;
+  const title = el("h2", "", "#" + card.number + " " + card.title), files = el("div", "", el("p", "meta", "Reading its files."));
+  const issue = el("div", "", el("h3", "", "The issue as it is now"), el("p", "meta", "Asking for it."));
+  const shut = el("button", "", "Close"), acts = el("div", "acts", shut);
+  title.id = "boxtitle";
+  shut.type = "button";
+  shut.onclick = () => $("box").close();
+  if (card.pr) acts.prepend(link(card.pr, "Open the pull request", "go"));
+  $("box").replaceChildren(title, el("p", "meta", [nameOf(card.repo), card.tag, card.facts].filter(Boolean).join(", ")),
+    ...(card.why ? [el("p", "", card.why)] : []), acts, files, issue);
+  $("box").showModal();
+  $("box").scrollTop = 0;
+  const shown = (title, text) => {
+    const box = el("pre", "", text);
+    box.tabIndex = 0;  // so the keyboard can scroll it
+    box.setAttribute("role", "region");
+    box.setAttribute("aria-label", title);
+    return [el("h3", "", title), box];
+  };
+  get("/api/files" + query).then(found => {
+    if (opened !== mine) return;
+    files.replaceChildren(...found.length ? found.flatMap(file => shown(file.title, file.text))
+      : [el("p", "meta", "The loop has kept nothing on it yet.")]);
+  }).catch(err => files.replaceChildren(el("p", "meta", "Its files couldn't be read. " + (err.answered ? err.message : ""))));
+  get("/api/issue" + query).then(found => {
+    if (opened !== mine) return;
+    if (found.problem) return issue.lastChild.replaceWith(el("p", "meta", found.problem));
+    issue.replaceChildren(...shown("The issue as it is now", found.text));
+    if (found.url) shut.before(link(found.url, "Open the issue", ""));
+  }).catch(err => issue.lastChild.replaceWith(el("p", "meta", "It couldn't be read. " + (err.answered ? err.message : ""))));
+}
+$("box").addEventListener("close", () => {
+  const was = opened;
+  opened = null;
+  if (was) focusCard(was.id);
+});
+
+async function look() {
+  clearTimeout(timer);
+  if (document.hidden) return;  // nobody is looking, so nothing is asked
+  try {
+    const found = await get("/api/state"), text = JSON.stringify(found);
+    say("");
+    if (text !== last) {
+      last = text;
+      state = found;
+      repos();
+      draw();
+    }
+  } catch (err) {
+    say(err.answered ? err.message : "This page has lost the monitor, so what it shows is old. Run ./factory monitor again.");
+  }
+  clearTimeout(timer);
+  timer = setTimeout(look, EVERY);
+}
+$("repo").onchange = draw;
+narrow.addEventListener("change", () => state && draw());
+document.addEventListener("visibilitychange", look);
+addEventListener("hashchange", () => location.reload());  // a new start's address, pasted into this tab
+look();
+</script>
+</body>
+</html>
