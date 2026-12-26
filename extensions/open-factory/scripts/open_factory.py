@@ -359,11 +359,16 @@ def tree(root):
             ("reviewer", "Reviews in a new session, and edits nothing", "review", reads,
              "Review the change against its plan. You didn't write it. Don't edit any file.")):
         files["workers/{}/worker.md".format(name)] = worker(about, role, body, runs)
-    tested = bool(cfg["test_command"])
+    tested = not no_tests(cfg["test_command"])
     for name, text in prompts(tested).items():
         files["stages/{}.md".format(name)] = text.encode("utf-8")
     files["EXPORT-REPORT.md"] = export_report(root, mine, tested, notes).encode("utf-8")
     return files, runnable
+
+
+def no_tests(command):
+    """Whether the loop would take this test_command as none at all."""
+    return not str(command or "").strip()
 
 
 def export_report(root, mine, tested, notes):
@@ -751,24 +756,37 @@ def shared(value):
 
 # -- import ---------------------------------------------------------------------
 
+def fold(name):
+    """name as a disk that ignores case, and how an accent is written, would compare it."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
+def blob(data, like):
+    """git's name for data, the length of the one it's compared with. It isn't a safeguard."""
+    return (hashlib.sha256 if len(like) == 64 else hashlib.sha1)(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 class Brought:
     """What an import wrote and what it didn't: rows for the report, and the paths to commit."""
 
     def __init__(self, where):
         self.where, self.wrote, self.runs, self.altered = where, {}, set(), {}
+        self.names = {}  # {a folder: {a folded name: the names there that fold to it}}, each folder listed once
         self.paths, self.carried, self.changed, self.same, self.beside, self.left = [], [], [], [], [], []
 
     def home(self, path):
         """path, spelled as this factory already has it. learn/ and Learn/ are one folder on most Macs and Windows PCs,
         so they are here too, whatever this machine does."""
-        at, parts = self.where, []
+        at = ""
         for part in unicodedata.normalize("NFC", path).split("/"):
-            have = os.listdir(str(at)) if at.is_dir() and not at.is_symlink() else []
-            if part not in have:
-                part = next((one for one in have if unicodedata.normalize("NFC", one).casefold() == part.casefold()), part)
-            at = at / part
-            parts.append(part)
-        return "/".join(parts)
+            if at not in self.names:
+                self.names[at] = {}
+                here = self.where / at
+                for one in sorted(os.listdir(str(here))) if here.is_dir() and not here.is_symlink() else []:
+                    self.names[at].setdefault(fold(one), []).append(one)
+            have = self.names[at].get(fold(part), [part])
+            at = "/".join(([at] if at else []) + [part if part in have else have[0]])
+        return at
 
     def put(self, path, data, source, changed=None, run=False, same=None):
         """Write path unless a different file is there, which stays, with this one beside it. source is one path, or a
@@ -805,6 +823,11 @@ class Brought:
             self.runs.add(path)
         self.paths.append(path)
         self.wrote[path] = data
+        parts = path.split("/")
+        for depth, part in enumerate(parts):
+            have = self.names.setdefault("/".join(parts[:depth]), {}).setdefault(fold(part), [])
+            if part not in have:
+                have.append(part)
 
     def stage(self):
         """Give git what was written. Refuse if it didn't take a file, and say where it stored one differently, as a
@@ -817,19 +840,29 @@ class Brought:
         for line in git("ls-files", "-s", "-z", cwd=self.where)[1].split(b"\0"):
             if line:
                 about, path = line.split(b"\t", 1)
-                held[os.fsdecode(path)] = about.split()[1].decode("ascii")
+                path, name = os.fsdecode(path), about.split()[1].decode("ascii")
+                held[path] = name
+                held.setdefault(unicodedata.normalize("NFC", path), name)  # a Mac's git writes accents this way
         for path, data in self.wrote.items():
-            if path not in held:
+            name = held.get(path) or held.get(unicodedata.normalize("NFC", path))
+            if name is None:
                 raise Refused("git didn't take {}, so nothing was kept".format(code(path)))
-            sort = hashlib.sha256 if len(held[path]) == 64 else hashlib.sha1  # git's name for the bytes, not a safeguard
-            if sort(b"blob %d\0" % len(data) + data).hexdigest() == held[path]:
-                continue
-            why = "Its line endings are now this factory's" if git("cat-file", "blob", held[path], cwd=self.where)[1] == \
-                data.replace(b"\r\n", b"\n") else "This factory's git settings changed what's in it"
-            self.altered[path] = why
+            if blob(data, name) != name:
+                self.altered[path] = "Its line endings are now this factory's" if blob(
+                    data.replace(b"\r\n", b"\n"), name) == name else "This factory's git settings changed what's in it"
 
 
 SKIP = re.compile(r"(^|/)(__pycache__/.*|\.DS_Store|[^/]*\.pyc)$")  # never someone's work, and a .pyc runs unread
+
+
+GIT_RULES = "It would change how git stores your files"
+
+
+def git_rules(path):
+    """Whether some disk would let git read this as a .gitattributes: by case, by a character that doesn't show, or by
+    the short name Windows gives a long one."""
+    name = "".join(c for c in fold(path.split("/")[-1]) if unicodedata.category(c) != "Cf").split(":")[0].rstrip(" .")
+    return name == ".gitattributes" or bool(re.match(r"(gitatt|gi7d29)~[0-9]+$", name))
 
 
 def skill_files(tree):
@@ -841,14 +874,14 @@ def skill_files(tree):
     for pattern, who in homes:
         for name in [m.group(1) for m in (re.match(pattern, path) for path in tree.files) if m]:
             home = "skills/{}/".format(name) if who is None else "workers/{}/skills/{}/".format(who, name)
-            other = taken.setdefault(name.lower(), home)
+            other = taken.setdefault(fold(name), home)
             for path in tree.files:
                 if not path.startswith(home):
                     continue
                 if other != home:
                     stays[path] = "Another skill here has that name, {}".format(code(other))
-                elif path.lower().endswith("/.gitattributes"):
-                    stays[path] = "It would change how git stores your files"
+                elif git_rules(path):
+                    stays[path] = GIT_RULES
                 elif SKIP.search(path):
                     stays[path] = "Made by a computer, not written"
                 elif (tree.folder / path).stat().st_size > MOST_BYTES:
@@ -896,7 +929,8 @@ def setting_rows(tree, used, leant):
         elif key == "x-sanvio" and isinstance(value, dict):
             for inner, held in value.items():
                 if "x-sanvio." + inner not in used:
-                    row("x-sanvio." + inner, "Not something an export here writes", "Nothing here reads it", held)
+                    row("x-sanvio." + inner, "Who runs the tests there" if inner == "tests_run_by" else
+                        "Not something an export here writes", "Nothing here reads it", held)
         elif key == "extends":
             row(key, joined(what, shared(value)), instead)
         elif key == "secrets":
@@ -991,10 +1025,15 @@ def secrets_in(value):
     return found
 
 
-def leaves(value, place=""):
-    """(its place, itself) for every single value in loop.json's settings, an empty list or object among them."""
+def leaves(value, place=None):
+    """(its place, itself) for every single value in loop.json's settings, an empty list or object among them. A name
+    that isn't a plain word is in quotes, so it can't pass for another setting."""
     if isinstance(value, dict) and value:
-        return [one for key, inner in value.items() for one in leaves(inner, "{}.{}".format(place, key) if place else key)]
+        found = []
+        for key, inner in value.items():
+            key = key if PLAIN_KEY.fullmatch(key) else json.dumps(key, ensure_ascii=False)
+            found += leaves(inner, key if place is None else "{}.{}".format(place, key))
+        return found
     if isinstance(value, list) and value:
         return [one for at, inner in enumerate(value, 1) for one in leaves(inner, "{} {}".format(place, at))]
     return [(place, value)]
@@ -1029,7 +1068,7 @@ def import_report(tree, got, set_, exported, notes, selfreview):
             "You have a `loop.json`, so the loop won't read this one unless you copy it over. It sets"
             if aside else "Once you merge, the loop runs with these"), ""]
         out += block(leaves(set_)) + [""]
-        if set_.get("test_command", True) in ("", None):
+        if "test_command" in set_ and no_tests(set_["test_command"]):
             out += ["**No tests.** `test_command` is empty, so the loop would run none, and only the reviewer would check "
                     "a change.", ""]
     skills = sorted({path.split("/")[1] for path in got.paths if path.startswith("skills/")})
@@ -1090,12 +1129,12 @@ def bring(root, folder, read, say=print):
         raise Refused("its skills are over {} MB together".format(MOST_TOTAL // 1000000))
     files = {to: (tree.folder / path).read_bytes() for to, path, _ in skills}
     check_secrets(files)
-    code_, said = told("branch", "--no-track", branch, "HEAD", cwd=root)
-    if code_ != 0:
-        raise Refused("git couldn't make the branch {}: {}".format(branch, said))
     kept = False
     with tempfile.TemporaryDirectory(prefix="sanvio-import-") as tmp:
         where = Path(tmp).resolve() / "checkout"
+        code_, said = told("branch", "--no-track", branch, "HEAD", cwd=root)
+        if code_ != 0:
+            raise Refused("git couldn't make the branch {}: {}".format(branch, said))
         try:
             code_, said = told("worktree", "add", "-q", str(where), branch, cwd=root)
             if code_ != 0:
@@ -1123,6 +1162,11 @@ def write_import(tree, where, skills, stays, files):
         got.put(to, files[to], path, changed="Only {} had it. Here every session does".format(code(who)) if who else None,
                 run=run)
         done.add(path)
+    for path in [path for path, why in stays.items() if why == GIT_RULES]:
+        yours = got.home(re.sub(r"^workers/[^/]+/", "", path))
+        if (where / yours).is_file() and (where / yours).read_bytes() == (tree.folder / path).read_bytes():
+            got.same.append((code(path), code(yours)))
+            done.add(path)
     used = {"schemaVersion", "name"}
     ours = a_dict(tree.root.get("x-sanvio"))
     exported, found = isinstance(ours.get("loop"), dict), None

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 import uuid
 from pathlib import Path
@@ -690,6 +691,47 @@ class Import(Bringing):
         self.assertNotIn("`skills/a/id.txt` | ", report.split("## Stored differently")[1])
         self.assertRegex(report, r"\| `skills/a/.gitattributes` \|.*how git stores your files")
 
+    def test_every_way_to_spell_git_attributes_is_known(self):
+        for name in (".gitattributes", ".GitAttributes", ".gitattribute\u017f", ".git\u200cattributes", ".gitattributes. ",
+                     ".gitattributes::$DATA", "GITATT~1", "gi7d29~2"):
+            self.assertTrue(of.git_rules("skills/a/" + name), name)
+        for name in ("gitattributes", ".gitattributes.md", ".gitignore", "a.gitattributes", "gitatt.md"):
+            self.assertFalse(of.git_rules("skills/a/" + name), name)
+
+    @needs_yaml
+    def test_a_disguised_git_attributes_changes_nothing(self):
+        files = {"skills/a/SKILL.md": "x", "skills/a/.gitattribute\u017f": "*.txt ident\n", "skills/a/a.txt": "$Id: keep$\n"}
+        found, report = self.bring(self.mine(), self.theirs(files))
+        self.assertEqual(found["skills/a/a.txt"], b"$Id: keep$\n")
+        self.assertIn("| `skills/a/.gitattribute\u017f` |", report.split("## Not carried")[1])
+
+    @needs_yaml
+    def test_names_with_accents_written_another_way_are_the_same_place(self):
+        yours = {"skills/cafe\u0301/SKILL.md": "yours"}
+        found, _ = self.bring(self.mine(more=yours), self.theirs({"skills/caf\u00e9/SKILL.md": "theirs"}))
+        self.assertEqual({unicodedata.normalize("NFC", path) for path in found},
+                         {"IMPORT-REPORT.md", "skills/caf\u00e9/SKILL.md.imported"})
+
+    @needs_yaml
+    def test_no_room_for_a_checkout_leaves_nothing(self):
+        root, folder = self.mine(), self.theirs({"skills/a/SKILL.md": "x"})
+        with mock.patch.object(of.tempfile, "TemporaryDirectory", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                of.bring(root, folder, of.reader(yaml), say=quiet)
+        self.assertEqual(git(root, "branch", "--list", "import/*"), "")
+
+    @needs_yaml
+    def test_a_nested_setting_cant_pass_for_a_top_one(self):
+        loop_ = {"agent": "sh x.sh", "": {"agent": "claude -p"}, "a.b": 1, "test_command": "  "}
+        _, report = self.bring(self.mine(), self.theirs(text=self.exported(loop_)))
+        self.assertEqual(report.split("```text\n")[1].split("\n```")[0].split("\n"),
+                         ["agent: sh x.sh", '"".agent: claude -p', '"a.b": 1', 'test_command: "  "'])
+        self.assertIn("**No tests.**", report)
+
+    def test_what_the_loop_takes_as_no_tests(self):
+        for value, none in (("", True), ("  ", True), (None, True), (False, True), (0, True), ("npm test", False)):
+            self.assertEqual(of.no_tests(value), none, value)
+
     @needs_yaml
     @unittest.skipIf(os.name == "nt", "Windows has no bit that says a file can be run")
     def test_instructions_that_can_be_run_are_listed_as_runnable(self):
@@ -839,6 +881,24 @@ class RoundTrip(Bringing):
             root = self.mine(config=config, name=name)
             found, _ = self.bring(root, self.export(root, name + "-out"))
             self.assertEqual(set(found), {"IMPORT-REPORT.md"})
+
+    @needs_yaml
+    def test_your_own_git_attributes_are_seen_to_be_the_same(self):
+        root = self.mine(more={"skills/odd/SKILL.md": "x", "skills/odd/.gitattributes": "*.x binary\n"})
+        found, report = self.bring(root, self.export(root))
+        self.assertEqual(set(found), {"IMPORT-REPORT.md"})
+        self.assertIn("| `skills/odd/.gitattributes` | `skills/odd/.gitattributes` |", report)
+
+    @needs_yaml
+    def test_windows_line_endings_are_no_slower(self):
+        root = self.mine(more={".gitattributes": "* text=auto eol=lf\n"})
+        folder = self.theirs({"skills/s{}/{}".format(n, name): "a\r\nb\r\n" for n in range(50)
+                              for name in ("SKILL.md", "a.txt", "b.txt", "c.txt")})
+        started = time.monotonic()
+        with mock.patch.object(of, "git", wraps=of.git) as ran:
+            of.bring(root, folder, of.reader(yaml), say=quiet)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertLess(ran.call_count, 20)  # none of them for each file
 
     @needs_yaml
     def test_fifty_skills_in_under_five_seconds(self):

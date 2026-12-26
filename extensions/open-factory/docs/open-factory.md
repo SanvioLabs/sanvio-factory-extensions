@@ -56,7 +56,7 @@ that push it. Your checkout doesn't change. On the branch:
 
 | Theirs | Yours |
 |---|---|
-| `skills/` | `skills/`. Your own git settings may change line endings, and the report says where |
+| `skills/` | `skills/`. Your own git settings may change line endings, and the report says where. A skill's own `.gitattributes` stays behind, since it can change how git stores and shows your files |
 | A worker's own skills | `skills/`. Every session can use them now, not only that worker |
 | The tool and model that build and review | `agent` and `reader_agent` in `loop.json`, for Claude Code and Codex, with this skeleton's own limits |
 | Settings from an export of yours | `loop.json`, as it was |
