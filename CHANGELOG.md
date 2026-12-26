@@ -13,6 +13,13 @@ same tokens at other models' prices.
 **Do:** needs version 2027.02 of the factory, which keeps the records. Then
 `./factory add usage` and `./factory usage`.
 
+## 2026-12-25 · review-replies works with the loop's new lock
+
+From 2027.01 the loop's lock is more than a file, and `review-replies` lets go of
+all of it when it ends. It still works with an older factory.
+
+**Do:** nothing now. With 2027.01, run `./factory update review-replies`.
+
 ## 2026-12-24 · A 2026.12 factory still finds projects
 
 It moved into `extensions/`, and a factory on 2026.12 looks for it where it was. A
