@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
-"""Write this factory out in the Open Factory Spec's format (SPEC-002 in the skeleton).
+"""Write this factory out in the Open Factory Spec's format, or read one in (SPEC-002 in the skeleton).
 
-    ./factory open-factory export ../acme-factory   # a new folder outside this factory
+    ./factory open-factory export ../acme-factory    # a new folder outside this factory
+    ./factory open-factory import ../their-factory   # onto a branch of its own, import/<its name>
 
 The Open Factory Spec is a public file format for a software factory (github.com/warpdotdev/open-factory-spec, MIT).
 Export writes version 0.2.0: factory.yaml, workers/, stages/ and skills/, with this factory's loop.json settings under
 x-sanvio, which other tools ignore. EXPORT-REPORT.md says what each of those means here and what was left out.
 
-It reads only files git tracks, never company/ or projects/, and changes nothing in this factory. Standard library
-only, Python 3.9+. docs/open-factory.md has more.
+Import reads 0.2.0, and the v1alpha1 that Warp Factories writes. It carries the skills, and which agent and model
+build and review. IMPORT-REPORT.md lists everything else by taking away what was used, so a part of the format this
+script has never heard of is listed too. A factory being read is someone else's: nothing in it is run.
+
+Neither changes your checkout, pushes, or opens a pull request. Python 3.9+. Export is standard library only; import
+needs PyYAML, and fetches it through uv when it isn't installed. docs/open-factory.md has more.
 """
 import argparse
 import json
 import math
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -25,6 +33,12 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import loop  # noqa: E402 (this factory's own: its default settings and its prompts, so an export says what runs)
 
 VERSION = "0.2.0"
+READS = {VERSION: "the open format", "v1alpha1": "Warp Factories' own version", "v1alpha2": "Warp Factories' own version"}
+PYYAML = "pyyaml==6.0.3"
+MOST_FILES = 20000  # past this, the folder named is probably not a factory's
+MOST_BYTES = 5 * 1000 * 1000  # one file of a skill
+MOST_YAML = 1000 * 1000
+MOST_VALUES = 50000  # in one YAML file, repeats counted, so a small file can't unfold into a huge one
 # What the format calls the agents this factory's guides cover. gemini is one other factories use.
 HARNESSES = {"claude": "claude-code", "codex": "codex", "gemini": "gemini"}
 
@@ -383,14 +397,727 @@ def export(root, folder, say=print):
     return folder
 
 
+# -- reading someone else's factory --------------------------------------------
+
+def reader(yaml):
+    """A function from YAML text to plain values: dicts with text keys, lists, text, numbers, booleans and None. It
+    refuses a repeated key, as the format asks, and anything that would build another kind of object."""
+    class Strict(yaml.SafeLoader):
+        pass
+
+    def mapping(self, node):
+        found = {}
+        for key_node, value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise Refused("it merges settings with <<, which this can't read")
+            if not isinstance(key_node, yaml.ScalarNode):
+                raise Refused("a setting's name isn't text")
+            if key_node.value in found:  # the name as written, so on: stays "on"
+                raise Refused("{} is there twice".format(code(key_node.value)))
+            found[key_node.value] = self.construct_object(value_node, deep=True)
+        return found
+
+    def no(self, node):
+        raise Refused("it holds a value of a kind the format doesn't use")
+
+    Strict.add_constructor("tag:yaml.org,2002:map", mapping)
+    Strict.add_constructor("tag:yaml.org,2002:timestamp", lambda self, node: node.value)
+    for kind in ("binary", "omap", "pairs", "set"):
+        Strict.add_constructor("tag:yaml.org,2002:" + kind, no)
+
+    def count(value, left, depth=0):
+        left -= 1
+        if left < 0 or depth > 100:
+            raise Refused("it's too big or too deep to be a factory's")
+        for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+            left = count(inner, left, depth + 1)
+        return left
+
+    def read(text):
+        try:
+            found = yaml.load(text, Loader=Strict)  # a SafeLoader, above
+            count(found, MOST_VALUES)
+            return found
+        except yaml.YAMLError as why:
+            mark = getattr(why, "problem_mark", None)
+            raise Refused("it isn't YAML this can read{}".format(", at line {}".format(mark.line + 1) if mark else ""))
+        except (RecursionError, ValueError):
+            raise Refused("it isn't YAML this can read")
+    return read
+
+
+def scan(folder):
+    """(every file in the format's own folders, as sorted paths with forward slashes, the .git entries among them, and
+    what else is at the top). The last two are never opened: a factory.yaml is often at the root of a whole code repo.
+    A link in what's read refuses it all, since the format says not to follow one."""
+    files, gits, others = [], [], []
+
+    def failed(why):
+        raise Refused("{} can't be read".format(code(os.path.relpath(why.filename, str(folder)))))
+
+    for at, folders, names in os.walk(str(folder), followlinks=False, onerror=failed):
+        for name in list(folders) + names:
+            path = os.path.join(at, name)
+            rel = Path(path).relative_to(folder).as_posix()
+            if name.lower() == ".git":
+                if name in folders:
+                    folders.remove(name)
+                if rel.lower() != ".git":
+                    gits.append(rel)
+                continue
+            if at == str(folder) and kind_of(name) is None:
+                if name in folders:
+                    folders.remove(name)
+                    name += "/"
+                others.append(name)
+                continue
+            about = os.lstat(path)
+            junction = getattr(about, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+            if stat.S_ISLNK(about.st_mode) or junction:
+                raise Refused("{} is a link. Replace it with what it points to, then run this again".format(code(rel)))
+            if name in folders:
+                continue
+            if not stat.S_ISREG(about.st_mode):
+                raise Refused("{} isn't an ordinary file".format(code(rel)))
+            files.append(rel)
+            if len(files) > MOST_FILES:
+                raise Refused("{} holds more than {} files, too many for a factory".format(folder, MOST_FILES))
+    return sorted(files), gits, sorted(others)
+
+
+def text_of(path):
+    """A text file, with every line ending as \\n."""
+    if path.stat().st_size > MOST_YAML:
+        raise Refused("it's over {} bytes".format(MOST_YAML))
+    try:
+        return path.read_bytes().decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        raise Refused("it isn't UTF-8 text")
+
+
+def split_front(text):
+    """(the YAML between a Markdown file's --- lines, what follows it)."""
+    found = re.match(r"---[ \t]*\n(.*?)^---[ \t]*(?:\n|\Z)(.*)\Z", text, re.S | re.M)
+    if not found:
+        raise Refused("it doesn't start with settings between two --- lines")
+    return found.groups()
+
+
+def a_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+class Tree:
+    """An Open Factory Spec folder, read and checked, with nothing decided about it yet."""
+
+    def __init__(self, folder, read):
+        self.folder = Path(folder).expanduser().resolve()
+        if not (self.folder / "factory.yaml").is_file():
+            raise Refused("{} has no factory.yaml. Name the folder that does".format(self.folder))
+        self.files, self.gits, self.others = scan(self.folder)
+        self.docs, self.unread, self.bodies = {}, {}, {}
+        for path in self.files:
+            kind = kind_of(path)
+            if kind is None or not (path.endswith((".yaml", ".yml")) or path.endswith(kind.markdown)):
+                continue
+            try:
+                text = text_of(self.folder / path)
+                if path.endswith(".md"):
+                    text, self.bodies[path] = split_front(text)
+                found = read(text)
+                if not isinstance(found, dict) and not (found is None and path.endswith(".md")):
+                    raise Refused("it isn't a list of settings")
+                self.docs[path] = found or {}
+            except Refused as why:
+                if path == "factory.yaml":
+                    raise Refused("factory.yaml can't be used: {}".format(why))
+                self.unread[path] = str(why)
+        self.root = self.docs["factory.yaml"]
+        self.version = self.root.get("schemaVersion")
+        if not isinstance(self.version, str) or self.version not in READS:
+            raise Refused("its schemaVersion is {}. This reads {}".format(
+                code(self.version) if self.version is not None else "missing", ", ".join(READS)))
+        self.name = self.root.get("name")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise Refused("factory.yaml has no name")
+        self.slug = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")[:40].strip("-") or "factory"
+        self.workers = {path.split("/")[1]: self.docs[path] for path in self.docs
+                        if re.match(r"^workers/[^/]+/worker\.md$", path)}
+        self.stages = []  # (its place in factory.yaml, its name, itself), nested ones included
+        self.collect("blueprint", a_dict(self.root.get("blueprint")))
+
+    def collect(self, place, scope):
+        for name, stage in a_dict(scope.get("stages")).items():
+            here = "{}.stages.{}".format(place, name)
+            self.stages.append((here, name, stage))
+            self.collect(here, a_dict(stage))
+
+
+class Kind:
+    """What a file in a factory's folder is, and what a Sanvio factory has instead."""
+
+    def __init__(self, what, instead, markdown=()):
+        self.what, self.instead, self.markdown = what, instead, markdown
+
+
+EVALS = "The `evals` extension tests the loop's reviewer"
+KINDS = {
+    "factory.yaml": Kind("The factory itself", ""),
+    "workers": Kind("A worker", "The loop has a builder and a reviewer. Put lasting guidance in `steering/`", ("worker.md",)),
+    "agents": Kind("A worker, in Warp's older layout", "Move it to `workers/` there, then import again"),
+    "automations": Kind("Starts work by itself", "Label an issue `loop-ready`, and the loop takes it", ("automation.md",)),
+    "runners": Kind("The machine work runs on", "The loop runs where you start it, or in `.devcontainer/`"),
+    "scorers": Kind("Grades finished work", EVALS, ("scorer.md",)),
+    "benchmarks": Kind("Measures the factory on set tasks", EVALS),
+    "webhooks": Kind("Lets another service start work", "Nothing here listens for one"),
+    "routers": Kind("Picks a model for each request", "Name one model in `agent`"),
+    "imports": Kind("Parts shared from another repo", "Get that repo's files, and import those"),
+    "settings": Kind("Settings shared with other factories", "Set what you need in `loop.json`"),
+    "stages": Kind("A stage's prompt", "The loop's prompts are its own. Put what should last in `steering/`"),
+    "skills": Kind("In `skills/`, and not part of a skill", "Copy it by hand if a skill needs it"),
+    "warp-factory-component-exports.yaml": Kind("What this repo shares with other factories", "Nothing"),
+    "EXPORT-REPORT.md": Kind("The report that came with an export", "Nothing"),
+}
+
+
+def kind_of(path):
+    return KINDS.get(path.split("/")[0])
+
+
+SETTINGS = {  # factory.yaml's own settings: what each is, and what a Sanvio factory has instead
+    "description": ("What the factory is for", "Say it in your README"),
+    "codeForges": ("Where the code is", "`code_host` in `loop.json`"),
+    "repositories": ("The repos it works on", "The loop works the repo it's in. The `projects` extension adds others"),
+    "secrets": ("The secrets it uses, by name", "Set them where the loop runs"),
+    "mcpServers": ("Tools its agents can reach", "Add them to your agent's own settings"),
+    "hooks": ("Checks its agents run as they work", "Your agent's own hooks. `hooks` in `loop.json` are the loop's"),
+    "networkPolicy": ("What it may reach", "`egress_allow` in `loop.json`, for the container"),
+    "cloudProviders": ("How it signs in to a cloud", "Sign in where the loop runs"),
+    "integrations": ("Other services it works with", "The loop takes work from its tracker only"),
+    "extends": ("Settings it shares from elsewhere", "Get that repo's files, and set what you need in `loop.json`"),
+    "scorerDefaults": ("Defaults for its scorers", EVALS),
+    "alias": ("A short name Warp shows", "Nothing"),
+    "github": ("Warp's GitHub settings", "Nothing"),
+    "credentialStrategy": ("Whose sign-in Warp uses", "The loop uses yours"),
+}
+DEFAULTS_KEYS = ("workerDefaults", "agentDefaults")
+
+
+# -- which agent builds, and which reviews ---------------------------------------
+
+BUILDS, REVIEWS = ("build", "implement", "implementation"), ("review", "code-review")
+MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:@\[\]-]{0,99}$")  # so a model's name can't add a flag to a command
+
+
+def staffed(tree, names, role):
+    """The worker on the stage with one of names, else the only one with that role, else None. A blueprint built on
+    a shared one says who takes its stages in staffing."""
+    on = [(name, a_dict(stage).get("worker")) for _, name, stage in tree.stages]
+    for scope in [tree.root.get("blueprint")] + [stage for _, _, stage in tree.stages]:
+        on += a_dict(a_dict(scope).get("staffing")).items()
+    on = {who for name, who in on if name.lower().replace("_", "-") in names and isinstance(who, str)}
+    if on:
+        return on.pop() if len(on) == 1 else None
+    having = [name for name, front in tree.workers.items() if str(front.get("workerRole")).lower() == role]
+    return having[0] if len(having) == 1 else None
+
+
+def runs_on(tree, worker):
+    """((the tool's name in the format, its model), None) for a worker, or (None, why it can't be told). With no
+    worker, the factory's defaults."""
+    defaults = next((a_dict(tree.root.get(key)) for key in DEFAULTS_KEYS if key in tree.root), {})
+    front = {} if worker is None else tree.workers.get(worker)
+    if front is None:
+        return None, "its worker, {}, isn't in the folder".format(code(worker))
+    base, own = a_dict(defaults.get("harness")), a_dict(front.get("harness"))
+    if front.get("model"):
+        return None, "it names a model, {}, and not the tool that runs it".format(code(front["model"]))
+    if front.get("extends") and not own.get("type"):
+        return None, "it builds on {}, whose settings aren't in the folder".format(shared(front["extends"]))
+    tool = own.get("type") or base.get("type")
+    if not isinstance(tool, str):
+        return None, "it names a model, {}, and not the tool that runs it".format(code(defaults["model"])) \
+            if defaults.get("model") else "it names no tool"
+    model = own.get("model")
+    if model is None:
+        model = base.get("model") if tool == base.get("type") else ""
+    return (tool, str(model) if isinstance(model, (str, int, float)) else ""), None
+
+
+def command(tool, model, reads):
+    """(this skeleton's own command for a tool, a note or None), so an import never widens what an agent may do.
+    (None, why) for a tool it has no command for."""
+    name = {"claude-code": "claude", "claude": "claude", "codex": "codex"}.get(tool.lower())
+    if name is None:
+        return None, "it runs {}, which this has no command for".format(code(tool))
+    note = None
+    if model and not (isinstance(model, str) and MODEL.match(model)):
+        model, note = "", "Its model's name, {}, can't go in a command, so none was set".format(code(model))
+    model = "--model {}".format(model) if model else ""
+    if name == "codex":
+        words = ["codex exec --sandbox", "read-only" if reads else "workspace-write", model, "-"]
+    else:
+        words = [loop.DEFAULTS["reader_agent" if reads else "agent"], model]
+    return " ".join(word for word in words if word), note
+
+
+def agents(tree):
+    """({loop.json key: command}, {worker or None for the factory's defaults: the keys it became}, notes, whether one
+    worker builds and reviews)."""
+    builder, reviewer = staffed(tree, BUILDS, "implement"), staffed(tree, REVIEWS, "review")
+    everyone = {runs_on(tree, name)[0] for name in tree.workers or [None]}
+    found, became, notes = {}, {}, []
+    for key, who, does in (("agent", builder, "builds"), ("reader_agent", reviewer, "reviews")):
+        if who is None and tree.workers and not (len(everyone) == 1 and None not in everyone):
+            notes.append("`{}` wasn't set: no one worker clearly {}".format(key, does))
+            continue
+        runs, why = runs_on(tree, who) if who is not None or not tree.workers else (next(iter(everyone)), None)
+        if runs:
+            found[key], why = command(runs[0], runs[1], key == "reader_agent")
+            if found[key] is None:
+                del found[key]
+            elif why:
+                notes.append(why)
+                why = None
+        if why:
+            notes.append("`{}` wasn't set: {}".format(key, why))
+        else:
+            became.setdefault(who, []).append(key)
+    return found, became, notes, builder is not None and builder == reviewer
+
+
+def shared(value):
+    """What an extends names, as inline code."""
+    if isinstance(value, dict):
+        return code("{} from {}".format(value.get("name"), value["source"] if isinstance(value.get("source"), str)
+                                        else "another repo"))
+    return ", ".join(shared(one) for one in value) if isinstance(value, list) else code(value)
+
+
+# -- import ---------------------------------------------------------------------
+
+class Brought:
+    """What an import wrote and what it didn't: rows for the report, and the paths to commit."""
+
+    def __init__(self, where):
+        self.where = where
+        self.paths, self.carried, self.changed, self.same, self.beside, self.left = [], [], [], [], [], []
+
+    def put(self, path, data, source, changed=None, run=False, same=None):
+        """Write path unless a different file is there, which stays, with this one beside it. source is one path, or a
+        list of them."""
+        note = [changed] if changed else []
+        source = ", ".join(code(one) for one in ([source] if isinstance(source, str) else source))
+        to = self.where / path
+        if any(part.is_symlink() for part in [to] + [p for p in to.parents if self.where in p.parents]):
+            self.left.append((source, "Its place here, {}, is a link".format(code(path)), "Copy it by hand"))
+            return
+        if to.exists():
+            if to.is_file() and (same(to.read_bytes()) if same else
+                                 to.read_bytes().replace(b"\r\n", b"\n") == data.replace(b"\r\n", b"\n")):
+                self.same.append((source, code(path)))
+                return
+            path += ".imported"
+            if (self.where / path).exists():
+                self.left.append((source, "Yours is different, and {} is there already".format(code(path)),
+                                  "Copy it by hand"))
+                return
+            to = self.where / path
+            self.beside.append((code(path[:-len(".imported")]), code(path), source))
+        else:
+            (self.changed if changed else self.carried).append((source, code(path)) + tuple(note))
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(data)
+        if run:
+            to.chmod(to.stat().st_mode | 0o111)
+        self.paths.append(path)
+
+
+SKIP = re.compile(r"(^|/)(__pycache__/.*|\.DS_Store|[^/]*\.pyc)$")  # never someone's work, and a .pyc runs unread
+
+
+def skill_files(tree):
+    """[(where it goes, where it came from, the worker it was for or None)], and {path: why} for what stays."""
+    out, stays, taken = [], {}, {}
+    homes = [(r"^skills/([^/]+)/SKILL\.md$", None)] + [
+        (r"^workers/{}/skills/([^/]+)/SKILL\.md$".format(re.escape(name)), name)
+        for name in sorted({p.split("/")[1] for p in tree.files if re.match(r"^workers/[^/]+/skills/", p)})]
+    for pattern, who in homes:
+        for name in [m.group(1) for m in (re.match(pattern, path) for path in tree.files) if m]:
+            home = "skills/{}/".format(name) if who is None else "workers/{}/skills/{}/".format(who, name)
+            other = taken.setdefault(name.lower(), home)
+            for path in tree.files:
+                if not path.startswith(home):
+                    continue
+                if other != home:
+                    stays[path] = "Another skill here has that name, {}".format(code(other))
+                elif SKIP.search(path):
+                    stays[path] = "Made by a computer, not written"
+                elif (tree.folder / path).stat().st_size > MOST_BYTES:
+                    stays[path] = "Over {} MB".format(MOST_BYTES // 1000000)
+                else:
+                    out.append(("skills/{}/{}".format(name, path[len(home):]), path, who))
+    return out, stays
+
+
+def names_in(value):
+    """What a setting holds, by name only: a value could be a token."""
+    if isinstance(value, dict):
+        return "Holds " + ", ".join(code(key, 60) for key in value) if value else "Empty"
+    if isinstance(value, list):
+        return "{} of them".format(len(value))
+    return ""
+
+
+def joined(*parts):
+    return ". ".join(part for part in parts if part)
+
+
+def setting_rows(tree, used):
+    """A row for every setting in factory.yaml that wasn't used, the ones nobody has heard of among them."""
+    rows = []
+
+    def row(place, what, instead, value=None):
+        rows.append((code(place), joined(what, names_in(value)), instead))
+
+    for key, value in tree.root.items():
+        if key in used:
+            continue
+        what, instead = SETTINGS.get(key, ("Not a setting this knows", "Nothing here reads it"))
+        if key in DEFAULTS_KEYS and isinstance(value, dict):
+            for inner, held in value.items():
+                if "{}.{}".format(key, inner) not in used:
+                    row("{}.{}".format(key, inner), "A default for every worker", "The loop has no place for it", held)
+        elif key == "blueprint" and isinstance(value, dict):
+            stage_rows(tree, value, row)
+        elif key == "x-sanvio" and isinstance(value, dict):
+            for inner, held in value.items():
+                if "x-sanvio." + inner not in used:
+                    row("x-sanvio." + inner, "Not something an export here writes", "Nothing here reads it", held)
+        elif key == "extends":
+            row(key, joined(what, shared(value)), instead)
+        elif key == "secrets":
+            row(key, what, instead)  # each is named in a section of its own
+        else:
+            row(key, what, instead, value)
+    return rows
+
+
+def stage_rows(tree, blueprint, row):
+    steps = "The loop always plans, builds and reviews, in that order"
+    scopes = [("blueprint", None, blueprint)] + tree.stages
+    for place, name, scope in scopes:
+        if not isinstance(scope, dict):
+            row(place, "Not a stage this can read", steps)
+            continue
+        rest = [key for key in scope if key not in ("stages", "gates", "extends")]
+        prompt = scope.get("prompt")
+        held = a_dict(prompt).get("file")
+        said = "Its prompt is in {}".format(code(held if isinstance(held, str) else "factory.yaml")) if prompt else ""
+        if isinstance(held, str) and held not in tree.files and held.split("/")[0] + "/" not in tree.others:
+            said += ", which isn't in the folder"
+        if rest or name is not None:
+            row(place, joined("How work starts" if name is None else "A stage",
+                              "Has " + ", ".join(code(key, 60) for key in rest) if rest else "", said), steps)
+        if "extends" in scope:
+            row(place + ".extends", "Built on {}".format(shared(scope["extends"])), "Get those files, and import them")
+        gates = scope.get("gates")
+        for gate, asks in a_dict(gates).items():
+            row("{}.gates.{}".format(place, gate),
+                joined("A person decides here", "It asks: {}".format(code(a_dict(asks).get("prompt", "")))),
+                "A person merges each pull request. To stop sooner, split the work into two issues")
+        if gates is not None and not isinstance(gates, dict):
+            row(place + ".gates", "Not something this can read", "")
+        if "stages" in scope and not isinstance(scope["stages"], dict):
+            row(place + ".stages", "Not something this can read", steps)
+
+
+def worker_row(tree, path, became):
+    """What wasn't used of a worker's file, or None when all of it was."""
+    name, front = path.split("/")[1], tree.docs[path]
+    left = []
+    for key, value in front.items():
+        if key == "harness" and name in became and isinstance(value, dict):
+            left += ["harness." + inner for inner in value if inner not in ("type", "model")]
+        else:
+            left.append(key)
+    parts = [", ".join(code(key, 60) for key in left)] if left else []
+    if tree.bodies.get(path, "").strip():
+        parts.append("its prompt")
+    if not parts:
+        return None
+    return (code(path), joined("A worker. Not used: " + " and ".join(parts),
+                               "Built on " + shared(front["extends"]) if "extends" in front else ""),
+            KINDS["workers"].instead)
+
+
+def file_rows(tree, done, became, stays):
+    """A row for every file that wasn't used, and one for each thing at the top that the format doesn't have."""
+    rows = []
+    for path in tree.files:
+        if path in done or path == "factory.yaml":
+            continue
+        kind = kind_of(path)
+        if path in stays:
+            rows.append((code(path), stays[path], "Copy it by hand if you want it"))
+        elif path in tree.unread:
+            rows.append((code(path), joined(kind.what, "It can't be used: {}".format(tree.unread[path])), kind.instead))
+        elif re.match(r"^workers/[^/]+/worker\.md$", path):
+            rows += [row for row in [worker_row(tree, path, became)] if row]
+        elif path.startswith("workers/"):
+            rows.append((code(path), "Beside a worker, and not part of a skill", "Copy it by hand if you want it"))
+        else:
+            builds_on = tree.docs.get(path, {}).get("extends")
+            rows.append((code(path), joined(kind.what, "Built on " + shared(builds_on) if builds_on else ""), kind.instead))
+    rows += [(code(name), "Not part of the format, so it wasn't opened", "Copy what you need by hand")
+             for name in tree.others]
+    rows += [(code(path), "Git's own files", "Nothing") for path in tree.gits]
+    return rows
+
+
+def secrets_in(value):
+    """The name of every secret a file asks for."""
+    found = set()
+    for key, inner in value.items() if isinstance(value, dict) else ():
+        if key == "secrets" and isinstance(inner, list):
+            found |= {name for name in inner if isinstance(name, str)}
+        elif key == "secretName" and isinstance(inner, str):
+            found.add(inner)
+    for inner in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        found |= secrets_in(inner)
+    return found
+
+
+QUIET = ("base", "tracker", "code_host", "fields", "ready_label", "blocked_label", "log_level")
+
+
+def texts(value, place=""):
+    """(its place, itself) for every piece of text in loop.json's settings that could hold a command."""
+    if isinstance(value, str):
+        return [(place, value)] if value else []
+    if isinstance(value, dict):
+        return [one for key, inner in value.items() if place or key not in QUIET
+                for one in texts(inner, "{}.{}".format(place, key) if place else key)]
+    if isinstance(value, list):
+        return [one for at, inner in enumerate(value, 1) for one in texts(inner, "{} {}".format(place, at))]
+    return []
+
+
+def block(lines):
+    """lines word for word in a code block they can't close early."""
+    text = "\n".join("\n".join(shown(part) for part in line.split("\n")) for line in lines)
+    fence = "`" * max([3] + [len(run) + 1 for run in re.findall("`+", text)])
+    return [fence + "text", text, fence]
+
+
+REPORT = "# What this import brought"
+
+
+def import_report(tree, got, wanted, exported, notes, selfreview):
+    out = [REPORT, "",
+           "From {}, version {}: {}.".format(code(tree.name), code(tree.version), READS[tree.version]), "",
+           "## Before you merge", ""]
+    if wanted and any(path.startswith("loop.json") for path in got.paths):
+        aside = "loop.json.imported" in got.paths
+        out += ["**Commands.** `{}` {}. {}:".format(
+            "loop.json.imported" if aside else "loop.json",
+            "came from an export, so someone else wrote what's in it" if exported else "was made from this factory's agents",
+            "You have a `loop.json`, so the loop won't read this one unless you copy it over. It would run"
+            if aside else "Once you merge, the loop runs"), ""]
+        out += block("{}: {}".format(shown(place).replace("\n", " "), text) for place, text in texts(wanted)) + [""]
+    skills = sorted({path.split("/")[1] for path in got.paths if path.startswith("skills/")})
+    more = [path for path in got.paths if path.startswith("skills/") and not path.endswith((".md", ".md.imported"))]
+    if skills:
+        out += ["**Skills.** Read every one. Each is an instruction to your agents that someone else wrote: {}.".format(
+            ", ".join(code(name) for name in skills)), ""]
+    if more:
+        out += ["These come with a skill and aren't instructions, so an agent could run them:", ""] + [
+            "- " + code(path) for path in more] + [""]
+    if got.beside:
+        out += ["**Yours is different.** Your file stayed, and the one that came is beside it. Take what you want, then "
+                "delete the `.imported` file:", ""] + table(("Yours", "Theirs", "From"), got.beside) + [""]
+    if selfreview:
+        out += ["**Self-review.** In that factory one worker, {}, both builds and reviews. Here the reviewer is always a "
+                "new session that didn't write the change.".format(code(selfreview)), ""]
+    if notes:
+        out += ["**Agents.**", ""] + ["- " + note + "." for note in notes] + [""]
+    if skills:
+        out += ["Then give each skill you keep a row in `AGENTS.md`, saying when to use it, and one in "
+                "`skills/README.md`.", ""]
+    for title, heads, rows in (("Carried", ("From", "To"), got.carried),
+                               ("Changed on the way", ("From", "To", "What changed"), got.changed),
+                               ("The same as yours already", ("From", "Yours"), got.same)):
+        if rows:
+            out += ["## " + title, ""] + table(heads, rows) + [""]
+    asked = sorted(set().union(*(secrets_in(doc) for doc in tree.docs.values())))
+    if asked:
+        out += ["## Secrets it asks for", "", "By name only. No value was in the folder or is here.", ""] + [
+            "- " + code(name) for name in asked] + [""]
+    out += ["## Not carried", ""]
+    out += table(("Part", "What it is", "What to do here"), got.left) if got.left else ["Nothing: everything was used."]
+    return "\n".join(out) + "\n"
+
+
+def told(*args, cwd):
+    """(exit code, what git said) for a step that never touches the remote."""
+    done = subprocess.run(["git"] + list(args), cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
+    return done.returncode, shown(done.stdout.decode("utf-8", "replace").strip()[-600:]).replace("\\u000a", "\n")
+
+
+def bring(root, folder, read, say=print):
+    """Read folder and commit what carries to a new branch, in a checkout of its own that's gone afterwards."""
+    root, tree = Path(root).resolve(), Tree(folder, read)
+    tracked(root, "loop.json")  # refuses when this isn't a git repo
+    branch = "import/" + tree.slug
+    for ref in ("refs/heads/", "refs/remotes/origin/"):
+        if git("show-ref", "--verify", "--quiet", ref + branch, cwd=root)[0] == 0:
+            raise Refused("the branch {} is there already{}. Merge or delete it, then run this again".format(
+                branch, "" if ref == "refs/heads/" else " on origin"))
+    if git("rev-parse", "--verify", "--quiet", "HEAD^{commit}", cwd=root)[0] != 0:
+        raise Refused("this factory has no commit yet. Make one, then run this again")
+    skills, stays = skill_files(tree)
+    files = {to: (tree.folder / path).read_bytes() for to, path, _ in skills}
+    check_secrets(files)
+    with tempfile.TemporaryDirectory(prefix="sanvio-import-") as tmp:
+        where = Path(tmp).resolve() / "checkout"
+        code_, said = told("worktree", "add", "-q", "-b", branch, str(where), "HEAD", cwd=root)
+        if code_ != 0:
+            git("worktree", "prune", cwd=root)
+            raise Refused("git couldn't make the branch {}: {}".format(branch, said))
+        kept = False
+        try:
+            got = write_import(tree, where, skills, stays, files)
+            listed = Path(tmp) / "paths"
+            listed.write_bytes(b"\0".join(os.fsencode(path) for path in got.paths))
+            for args in (("add", "-f", "--pathspec-from-file=" + str(listed), "--pathspec-file-nul"),
+                         ("commit", "-q", "-m", "Import {}, from the Open Factory Spec".format(tree.slug))):
+                code_, said = told(*args, cwd=where)
+                if code_ != 0:
+                    raise Refused("git {} failed, so nothing was kept: {}".format(args[0], said))
+            kept = True
+        finally:
+            told("worktree", "remove", "--force", str(where), cwd=root)
+            if not kept:
+                told("branch", "-D", branch, cwd=root)
+    tell(root, branch, tree, got, say)
+    return branch
+
+
+def write_import(tree, where, skills, stays, files):
+    got, done = Brought(where), set()
+    for to, path, who in skills:
+        run = os.name != "nt" and bool((tree.folder / path).stat().st_mode & 0o100)
+        got.put(to, files[to], path, changed="Only {} had it. Here every session does".format(code(who)) if who else None,
+                run=run)
+        done.add(path)
+    used = {"schemaVersion", "name"}
+    kept = a_dict(tree.root.get("x-sanvio")).get("loop")
+    exported, selfreview, became, notes = isinstance(kept, dict), None, {}, []
+    have = {}
+    if (where / "loop.json").is_file():
+        try:
+            have = a_dict(json.loads((where / "loop.json").read_text(encoding="utf-8")))
+        except ValueError:
+            raise Refused("your loop.json can't be read, so it can't be compared")
+    if exported:
+        used |= {"x-sanvio.loop", "x-sanvio.tests_run_by"}
+        wanted = kept
+        if not kept:
+            got.carried.append((code("x-sanvio.loop"), "Nothing: that factory used the defaults"))
+    else:
+        found, became, notes, same = agents(tree)
+        selfreview = staffed(tree, REVIEWS, "review") if same else None
+        wanted = dict(have, **found) if found else {}
+        # The defaults were used if a worker that became a command left its tool or its model to them.
+        leant = any(not {"type", "model"} <= set(a_dict(a_dict(tree.workers.get(who)).get("harness"))) for who in became)
+        used |= {key + ".harness" for key in DEFAULTS_KEYS if leant and harness_all_used(tree.root.get(key))}
+    if wanted:
+        try:
+            data = (json.dumps(wanted, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        except UnicodeEncodeError:
+            raise Refused("its loop.json settings hold text that can't be written")
+        check_secrets({"loop.json": data})
+        source = "x-sanvio.loop" if exported else [
+            "workers/{}/worker.md".format(name) if name else "workerDefaults" for name in became]
+        got.put("loop.json", data, source, same=lambda mine: json.dumps(have) == json.dumps(wanted),
+                changed=None if exported else "The tool and model, in the skeleton's own command")
+    for path, own in own_prompts().items():
+        if exported and path in tree.files and (tree.folder / path).read_bytes() in own:
+            got.same.append((code(path), "The loop's own prompt"))
+            done.add(path)
+    got.left += setting_rows(tree, used) + file_rows(tree, done, became, stays)
+    report = import_report(tree, got, wanted, exported, notes, selfreview)
+    old = where / "IMPORT-REPORT.md"
+    if old.is_file() and not old.is_symlink() and old.read_bytes().startswith(REPORT.encode("utf-8")):
+        old.unlink()  # an earlier import's, merged with it and still in git's history
+    before = len(got.paths)
+    got.put("IMPORT-REPORT.md", report.encode("utf-8", "replace"), "This import")
+    if len(got.paths) == before:
+        raise Refused("IMPORT-REPORT.md has no place to go here: move yours, then run this again")
+    return got
+
+
+def harness_all_used(defaults):
+    return set(a_dict(a_dict(defaults).get("harness"))) <= {"type", "model"}
+
+
+def own_prompts():
+    """{stages/<name>.md: the loop's prompt with tests and without}, so an export's own aren't called lost."""
+    ways = [prompts(True), prompts(False)]
+    return {"stages/{}.md".format(name): [way[name].encode("utf-8") for way in ways] for name in ways[0]}
+
+
+def tell(root, branch, tree, got, say):
+    say("Read {}, version {}. {} file{} written to the branch {}, and {} part{} not carried.".format(
+        shown(tree.name), tree.version, len(got.paths), "" if len(got.paths) == 1 else "s", branch,
+        len(got.left), "" if len(got.left) == 1 else "s"))
+    say("Your checkout hasn't changed. Read the report first:")
+    say("  git show {}:{}".format(branch, got.paths[-1]))
+    say("Then, if you want it:")
+    say("  git push -u origin {}".format(branch))
+    mine = settings(root)[0]
+    if mine.get("code_host", "github") == "github":
+        say("  gh pr create --base {} --head {} --fill".format(mine.get("base") or loop.DEFAULTS["base"], branch))
+    else:
+        say("  and open its pull request where your code is")
+
+
+def with_yaml(argv):
+    """(PyYAML, None), or (None, the exit code) after running this again through uv, which fetches it."""
+    try:
+        import yaml
+        return yaml, None
+    except ImportError:
+        pass
+    line = "uv run --no-project --with {} python {} {}".format(PYYAML, Path(__file__).name, " ".join(argv))
+    uv = shutil.which("uv")
+    if not uv or os.environ.get("OPEN_FACTORY_UV"):
+        raise Refused("import needs PyYAML, which reads the format, and it isn't installed. Install uv "
+                      "(https://docs.astral.sh/uv) and run this again, or: python3 -m pip install {}".format(PYYAML))
+    print("Reading YAML needs PyYAML, which isn't installed here, so this runs through uv: {}".format(line),
+          file=sys.stderr)
+    return None, subprocess.run([uv, "run", "-q", "--no-project", "--python", sys.executable, "--with", PYYAML, "python",
+                                 str(Path(__file__).resolve())] + argv, env=dict(os.environ, OPEN_FACTORY_UV="1")).returncode
+
+
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    what = parser.add_subparsers(dest="what", required=True, metavar="export")
+    what = parser.add_subparsers(dest="what", required=True, metavar="export|import")
     one = what.add_parser("export", help="Write this factory out as an Open Factory Spec folder")
     one.add_argument("folder", help="A new folder, outside this factory")
+    one = what.add_parser("import", help="Read an Open Factory Spec folder onto a branch of its own")
+    one.add_argument("folder", help="The folder that holds its factory.yaml")
     args = parser.parse_args(argv)
     try:
-        export(ROOT, args.folder)
+        if args.what == "export":
+            export(ROOT, args.folder)
+            return 0
+        yaml, code_ = with_yaml(argv)
+        if yaml is None:
+            return code_
+        bring(ROOT, args.folder, reader(yaml))
     except (Refused, OSError) as why:
         print("open-factory: {}".format(why), file=sys.stderr)
         return 1

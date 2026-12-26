@@ -2,14 +2,17 @@
 
 Newest first.
 
-## 2026-12-25 · open-factory: your factory in the open format
+## 2026-12-25 · open-factory: your factory in the open format, and back
 
-A new extension. `./factory open-factory export <folder>` writes your factory out in
-the Open Factory Spec's format, 0.2.0: its workers, stages, skills and settings.
-`EXPORT-REPORT.md` says what another tool won't do the same way, such as running
-your tests itself. Nothing in your factory changes.
+A new extension, for the Open Factory Spec's format, 0.2.0.
+`./factory open-factory export <folder>` writes your factory out in it: workers,
+stages, skills and settings. `./factory open-factory import <folder>` brings in a
+factory written in it, or one from Warp Factories, on a branch of its own: the
+skills, and which agent and model build and review. Each writes a report of
+what another tool won't do the same way, or what didn't carry. Neither
+changes your checkout or pushes.
 
-**Do:** `./factory add open-factory`, if another tool should read your factory.
+**Do:** `./factory add open-factory`, if you want to move a factory in or out.
 
 ## 2026-12-24 · A 2026.12 factory still finds projects
 

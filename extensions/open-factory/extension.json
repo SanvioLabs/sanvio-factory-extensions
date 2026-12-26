@@ -1,7 +1,7 @@
 {
   "name": "open-factory",
-  "description": "Write your factory out in the Open Factory Spec's format, for other tools to read",
-  "commands": {"open-factory": {"script": "scripts/open_factory.py", "help": "Write this factory out in the Open Factory Spec's format"}},
+  "description": "Write your factory out in the Open Factory Spec's format, or read a factory in from it",
+  "commands": {"open-factory": {"script": "scripts/open_factory.py", "help": "Write this factory out in the Open Factory Spec's format, or read one in"}},
   "files": [
     {"from": "extensions/open-factory/scripts/open_factory.py", "to": "scripts/open_factory.py"},
     {"from": "extensions/open-factory/docs/open-factory.md", "to": "docs/open-factory.md"},
@@ -10,13 +10,14 @@
   ],
   "rows": {
     "scripts/README.md": [
-      "| [`open_factory.py`](open_factory.py) | Writes this factory out in the Open Factory Spec's format: `export`. From the `open-factory` extension; [`docs/open-factory.md`](../docs/open-factory.md) has how |"
+      "| [`open_factory.py`](open_factory.py) | Writes this factory out in the Open Factory Spec's format, or reads one in: `export`, `import`. From the `open-factory` extension; [`docs/open-factory.md`](../docs/open-factory.md) has how |"
     ],
     "docs/README.md": [
-      "| [`open-factory.md`](open-factory.md) | How to write your factory out in the Open Factory Spec's format, and what another tool won't do the same way. From the `open-factory` extension |"
+      "| [`open-factory.md`](open-factory.md) | How to write your factory out in the Open Factory Spec's format, how to read one in, and what doesn't carry either way. From the `open-factory` extension |"
     ]
   },
   "setup": [
-    "To write your factory out, run ./factory open-factory export ../<a new folder> (python3 scripts/open_factory.py in a factory from before 2027.01), then read EXPORT-REPORT.md in it"
+    "To write your factory out, run ./factory open-factory export ../<a new folder> (python3 scripts/open_factory.py in a factory from before 2027.01), then read EXPORT-REPORT.md in it",
+    "To read a factory in, run ./factory open-factory import ../<its folder> (python3 scripts/open_factory.py in a factory from before 2027.01). It needs PyYAML, and fetches it through uv if you have that"
   ]
 }

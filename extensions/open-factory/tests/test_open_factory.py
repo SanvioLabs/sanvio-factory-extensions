@@ -1,7 +1,7 @@
-"""The open-factory extension: a factory written out as an Open Factory Spec tree, and checked with the format's own
-schemas.
+"""The open-factory extension: a factory written out as an Open Factory Spec tree and checked with the format's own
+schemas, and one read in.
 
-Runs in a factory, as extensions.py places it. Real git, no network, no agent. Reading YAML back needs PyYAML, and
+Runs in a factory, as extensions.py places it. Real git, no network, no agent. Reading YAML needs PyYAML, and
 checking a schema needs jsonschema: a test that needs one skips without it, since a factory's own CI has neither. The
 extensions repo's CI sets OPEN_FACTORY_TESTS=all, which makes a missing one a failure. Any token here is made up when
 the test runs. Python 3.9+.
@@ -18,6 +18,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "open-factory"
@@ -327,6 +328,394 @@ class Export(Case):
         started = time.monotonic()
         self.export(root)
         self.assertLess(time.monotonic() - started, 5)
+
+
+SMALL = "schemaVersion: '0.2.0'\nname: Their Shop\nrepositories: []\n"
+
+
+class Read(unittest.TestCase):
+    """The YAML reader and the folder scan, before anything is decided."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+
+    def tree(self, text=SMALL, **more):
+        (self.tmp / "factory.yaml").write_text(text, encoding="utf-8")
+        return of.Tree(self.tmp, of.reader(yaml))
+
+    @needs_yaml
+    def test_the_versions_it_reads(self):
+        for version in ("'0.2.0'", "0.2.0", "v1alpha1", "v1alpha2"):
+            self.assertEqual(self.tree("schemaVersion: {}\nname: x\n".format(version)).name, "x")
+        for version in ("'0.1'", "0.3.0", "v1", "2", "", "[0.2.0]"):
+            with self.assertRaisesRegex(of.Refused, "its schemaVersion is .*This reads 0.2.0, v1alpha1, v1alpha2"):
+                self.tree("schemaVersion: {}\nname: x\n".format(version))
+
+    @needs_yaml
+    def test_yaml_it_wont_take(self):
+        bomb = "a: &a [x, x, x, x, x, x, x, x, x]\n" + "".join(
+            "{1}: &{1} [*{0}, *{0}, *{0}, *{0}, *{0}, *{0}, *{0}, *{0}]\n".format(a, b) for a, b in zip("abcdefgh", "bcdefghi"))
+        for text, why in (("name: a\nname: b\n", "`name` is there twice"), ("x:\n  y: 1\n  y: 2\n", "`y` is there twice"),
+                          ("a: &a {b: 1}\nc:\n  <<: *a\n", "merges settings"), (bomb, "too big or too deep"),
+                          ("x: " + "[" * 5000 + "]" * 5000, "isn't YAML this can read"), ("a: &a [*a]\n", "isn't YAML"),
+                          ("x: !!python/object/apply:os.getcwd []\n", "isn't YAML this can read, at line 1"),
+                          ("x: !!binary aGk=\n", "a kind the format doesn't use"), ("? [a]\n: 1\n", "name isn't text"),
+                          ("a: 1\n---\nb: 2\n", "isn't YAML"), ("- a\n", "isn't a list of settings"), ("", "isn't a list")):
+            with self.subTest(text[:30]):
+                started = time.monotonic()
+                with self.assertRaisesRegex(of.Refused, "factory.yaml can't be used: .*" + why):
+                    self.tree(text)
+                self.assertLess(time.monotonic() - started, 5)
+
+    @needs_yaml
+    def test_yaml_says_what_was_written(self):
+        self.assertEqual(of.reader(yaml)("on: yes\nday: 2026-12-25\n1: x\nnull: y\n"),
+                         {"on": True, "day": "2026-12-25", "1": "x", "null": "y"})
+
+    @needs_yaml
+    def test_a_folder_with_no_factory_or_no_name_is_refused(self):
+        with self.assertRaisesRegex(of.Refused, "has no factory.yaml"):
+            of.Tree(self.tmp, of.reader(yaml))
+        for name in ("''", "3", "null", "[a]"):
+            with self.assertRaisesRegex(of.Refused, "has no name"):
+                self.tree("schemaVersion: 0.2.0\nname: {}\n".format(name))
+
+    @needs_yaml
+    def test_its_name_makes_a_safe_branch(self):
+        for name, slug in (("Their Shop", "their-shop"), ("../../x; rm -rf", "x-rm-rf"), ("---", "factory"),
+                           ("\u5de5\u5834", "factory"), ("a" * 80, "a" * 40), ("@{-1}..HEAD^", "1-head")):
+            self.assertEqual(self.tree("schemaVersion: 0.2.0\nname: {}\n".format(json.dumps(name))).slug, slug)
+
+    @needs_yaml
+    @unittest.skipIf(os.name == "nt", "links need a setting on Windows")
+    def test_a_link_in_what_it_reads_is_refused_and_one_elsewhere_isnt_opened(self):
+        (self.tmp / "src").mkdir()
+        os.symlink("/", self.tmp / "src" / "all")
+        os.symlink("/", self.tmp / "everything")
+        self.assertEqual(self.tree().others, ["everything/", "src/"])
+        for at, place in enumerate(("skills", "skills/a/more", "workers/b/worker.md")):
+            link = self.tmp / place
+            link.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink("/", link)
+            with self.assertRaisesRegex(of.Refused, "`{}` is a link".format(place)):
+                self.tree()
+            link.unlink()
+
+
+class Bringing(Case):
+    def theirs(self, files=None, text=SMALL, name="theirs"):
+        """Someone else's factory: factory.yaml and the files given."""
+        folder = self.tmp / name
+        for path, held in dict({"factory.yaml": text}, **(files or {})).items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_bytes(held if isinstance(held, bytes) else held.encode("utf-8"))
+        return folder
+
+    def bring(self, root, folder, say=quiet):
+        """The branch it made, as {path: bytes} of what it added or changed, and its report."""
+        branch = of.bring(root, folder, of.reader(yaml), say=say)
+        names = git(root, "diff", "-z", "--name-only", "main", branch).split("\0")[:-1]
+        found = {name: subprocess.run(["git", "-C", str(root), "show", "{}:{}".format(branch, name)], check=True,
+                                      capture_output=True).stdout for name in names}
+        self.assertEqual(git(root, "worktree", "list", "--porcelain").count("worktree "), 1)
+        return found, found["IMPORT-REPORT.md"].decode("utf-8")
+
+    def refused(self, root, folder, why):
+        before = git(root, "for-each-ref"), files_in(root)
+        with self.assertRaisesRegex(of.Refused, why) as said:
+            of.bring(root, folder, of.reader(yaml), say=quiet)
+        self.assertEqual((git(root, "for-each-ref"), files_in(root)), before)
+        self.assertEqual(git(root, "worktree", "list", "--porcelain").count("worktree "), 1)
+        return str(said.exception)
+
+    def mine(self, **more):
+        root = self.factory(**more)
+        for key, value in (("user.name", "t"), ("user.email", "t@example.invalid"), ("core.autocrlf", "false")):
+            git(root, "config", key, value)
+        return root
+
+
+class Import(Bringing):
+    @needs_yaml
+    def test_the_sample_carries_its_skills_and_agents_and_reports_everything_else(self):
+        root, sample = self.mine(), FIXTURES / "sample"
+        found, report = self.bring(root, sample)
+        self.assertEqual(set(found), {"IMPORT-REPORT.md", "loop.json", "skills/price-rounding/SKILL.md",
+                                      "skills/release-notes/SKILL.md", "skills/release-notes/scripts/count.py"})
+        self.assertEqual(found["skills/release-notes/scripts/count.py"].replace(b"\r\n", b"\n"),
+                         (sample / "skills/release-notes/scripts/count.py").read_bytes().replace(b"\r\n", b"\n"))
+        self.assertEqual(json.loads(found["loop.json"].decode("utf-8")), {
+            "agent": "codex exec --sandbox workspace-write --model gpt-5.3-codex -",
+            "reader_agent": "codex exec --sandbox read-only --model gpt-5.3-codex -"})
+        left = report.split("## Not carried")[1]
+        used = {"factory.yaml", "skills/release-notes/SKILL.md", "skills/release-notes/scripts/count.py",
+                "workers/engineer/skills/price-rounding/SKILL.md"}
+        for path in set(files_in(sample)) - used:
+            self.assertIn("| `{}` |".format(path), left)
+        for key in set(read_yaml(sample / "factory.yaml")) - {"schemaVersion", "name"}:
+            self.assertRegex(left, r"(?m)^\| `{}[`.]".format(re.escape(key)))
+        for part in ("workerDefaults.harness", "workerDefaults.runner", "blueprint.stages.release.extends",
+                     "blueprint.stages.delivery.stages.review", "blueprint.stages.design.gates.payments_signoff"):
+            self.assertIn("| `{}` |".format(part), left)  # the defaults' model is lost, since no worker here takes it
+        self.assertIn("Holds `allowedHosts`", left)  # what a setting held, by name
+        for extends in ("platform/house-settings", "warp/release@^1", "platform/planner"):
+            self.assertIn("`{}`".format(extends), left)
+        for secret in ("SHOP_API_TOKEN", "PACKAGES_READ", "MODEL_KEY", "NIGHTLY_KEY", "ORDERS_HOOK"):
+            self.assertIn("- `{}`".format(secret), report)
+        self.assertIn("one worker, `engineer`, both builds and reviews", report)
+        self.assertIn("Only `engineer` had it", report)
+        self.assertIn("stages/design.md", left)
+
+    @needs_yaml
+    def test_a_part_nobody_has_heard_of_is_reported(self):
+        text = SMALL + "brand_new: {key: 1}\nblueprint:\n  worker: a\n  sideways: 2\n  stages:\n    one: {worker: a, odd: 1}\n    two: 7\n" \
+                       "workerDefaults: {speed: fast}\nx-sanvio: {other: 1}\n"
+        files = {"workers/a/worker.md": "---\nmood: calm\n---\n", "workers/a/notes.txt": "x", "gadgets/one.yaml": "a: 1\n",
+                 "runners/bad.yaml": "a: [", "automations/a/automation.md": "no settings", "skills/deep/er/SKILL.md": "x",
+                 "skills/a/.git/config": "x", "agents/old/agent.md": "x"}
+        _, report = self.bring(self.mine(), self.theirs(files, text))
+        left = report.split("## Not carried")[1]
+        for part in ("brand_new", "blueprint", "blueprint.stages.one", "blueprint.stages.two", "workerDefaults.speed",
+                     "x-sanvio.other", "gadgets/", "skills/a/.git") + tuple(set(files) - {"gadgets/one.yaml", "skills/a/.git/config"}):
+            self.assertIn("| `{}` |".format(part), left)
+        for name in ("sideways", "odd", "mood"):
+            self.assertIn("`{}`".format(name), left)
+        self.assertEqual(left.count("It can't be used"), 2)
+
+    @needs_yaml
+    def test_your_checkout_isnt_touched(self):
+        root = self.mine()
+        (root / "AGENTS.md").write_text("# Changed\n", encoding="utf-8")
+        (root / "new.txt").write_text("new\n", encoding="utf-8")
+        before, said = (files_in(root), git(root, "status", "--porcelain"), git(root, "rev-parse", "HEAD", "main")), []
+        found, _ = self.bring(root, FIXTURES / "sample", say=said.append)
+        self.assertEqual((files_in(root), git(root, "status", "--porcelain"), git(root, "rev-parse", "HEAD", "main")), before)
+        self.assertNotIn("new.txt", found)
+        self.assertEqual(git(root, "rev-parse", "main", "import/acme-store^").split()[0], before[2].split()[0])
+        self.assertIn("  git push -u origin import/acme-store", said)
+        self.assertIn("  gh pr create --base main --head import/acme-store --fill", said)
+
+    @needs_yaml
+    def test_a_file_of_yours_that_differs_stays(self):
+        skill = {"skills/learn/SKILL.md": "theirs", "skills/count/SKILL.md": SKILL.format("count").replace("\n", "\r\n")}
+        text = SMALL + "workerDefaults: {harness: {type: claude, model: opus}}\n"
+        root = self.mine(config={"max_rounds": 2, "agent": "mine"})
+        found, report = self.bring(root, self.theirs(skill, text))
+        self.assertEqual(set(found), {"IMPORT-REPORT.md", "skills/learn/SKILL.md.imported", "loop.json.imported"})
+        self.assertEqual(found["skills/learn/SKILL.md.imported"], b"theirs")
+        self.assertEqual(json.loads(found["loop.json.imported"].decode("utf-8")), {
+            "max_rounds": 2, "agent": "claude -p --permission-mode acceptEdits --model opus", "reader_agent": "claude -p --model opus"})
+        self.assertIn("| `skills/learn/SKILL.md` | `skills/learn/SKILL.md.imported` |", report)
+        self.assertIn("the loop won't read this one unless you copy it over", report)
+        self.assertIn("The same as yours already", report)  # count, whose line endings are all that differs
+        git(root, "merge", "-q", "import/their-shop")
+        git(root, "branch", "-D", "import/their-shop")
+        found, report = self.bring(root, self.theirs(skill, text))
+        self.assertEqual(set(found), {"IMPORT-REPORT.md"})  # in place of the one the first import left
+        self.assertIn("`skills/learn/SKILL.md.imported` is there already", report)
+
+    @needs_yaml
+    def test_a_file_your_gitignore_would_drop_still_comes(self):
+        root = self.mine(more={".gitignore": "*.log\n"})
+        found, _ = self.bring(root, self.theirs({"skills/a/SKILL.md": "x", "skills/a/example.log": "kept", "skills/a/.gitignore": "*\n"}))
+        self.assertEqual(found["skills/a/example.log"], b"kept")
+        self.assertIn("skills/a/SKILL.md", found)
+
+    @needs_yaml
+    def test_two_skills_with_one_name(self):
+        files = {"skills/tidy/SKILL.md": "the factory's", "workers/a/worker.md": "---\n---\n", "workers/a/skills/Tidy/SKILL.md": "a's",
+                 "workers/b/worker.md": "---\n---\n", "workers/b/skills/sweep/SKILL.md": "b's",
+                 "skills/tidy/__pycache__/x.pyc": "x", "skills/tidy/.DS_Store": "x"}
+        found, report = self.bring(self.mine(), self.theirs(files))
+        self.assertEqual(set(found), {"IMPORT-REPORT.md", "skills/tidy/SKILL.md", "skills/sweep/SKILL.md"})
+        self.assertEqual(found["skills/tidy/SKILL.md"], b"the factory's")
+        for path in ("workers/a/skills/Tidy/SKILL.md", "skills/tidy/__pycache__/x.pyc", "skills/tidy/.DS_Store"):
+            self.assertIn("| `{}` |".format(path), report.split("## Not carried")[1])
+
+    @needs_yaml
+    def test_which_agent_builds_and_which_reviews(self):
+        claude, codex = "claude -p --permission-mode acceptEdits", "codex exec --sandbox workspace-write"
+        read_claude, read_codex = "claude -p", "codex exec --sandbox read-only"
+        two = "blueprint: {worker: f, stages: {Implement: {worker: a}, code_review: {worker: b}}}\n"
+        harness = "workerDefaults: {harness: {type: claude-code, model: opus}}\n"
+        for name, text, workers, want in (
+                ("from the stages", two + harness, {"a": "{harness: {type: codex}}", "b": "{}"},
+                 (codex + " -", read_claude + " --model opus")),
+                ("only the model is its own", two + harness, {"a": "{harness: {model: sonnet}}", "b": "{}"},
+                 (claude + " --model sonnet", read_claude + " --model opus")),
+                ("from Warp's roles", harness, {"a": "{workerRole: IMPLEMENT}", "b": "{workerRole: REVIEW, harness: {type: codex, model: x}}"},
+                 (claude + " --model opus", read_codex + " --model x -")),
+                ("from staffing", "blueprint: {extends: warp/core@^1, staffing: {implement: a, review: b}}\n",
+                 {"a": "{extends: warp/core/x@^1, harness: {type: claude}}", "b": "{harness: {type: codex}}"}, (claude, read_codex + " -")),
+                ("from the older name", "agentDefaults: {harness: {type: codex}}\n", {}, (codex + " -", read_codex + " -")),
+                ("one tool for all", harness, {"a": "{}", "b": "{}", "c": "{}"}, (claude + " --model opus", read_claude + " --model opus")),
+                ("no telling", harness, {"a": "{}", "b": "{harness: {type: codex}}"}, (None, None)),
+                ("two on one stage", harness + "blueprint: {stages: {x: {stages: {build: {worker: a}}}, implement: {worker: b}}}\n",
+                 {"a": "{harness: {type: codex}}", "b": "{}"}, (None, None)),
+                ("a model and no tool", "workerDefaults: {model: auto}\n", {}, (None, None)),
+                ("a shared worker", two + harness, {"a": "{extends: x/y}", "b": "{model: z}"}, (None, None)),
+                ("a tool it has no command for", "workerDefaults: {harness: {type: goose, model: x}}\n", {}, (None, None)),
+                ("nothing said", "", {"a": "{}"}, (None, None)),
+                ("odd shapes", "blueprint: {stages: [1], staffing: 3}\nworkerDefaults: [harness]\n", {"a": "{harness: goose}"}, (None, None)),
+        ):
+            with self.subTest(name):
+                folder = self.theirs({"workers/{}/worker.md".format(w): "---\n{}\n---\nx\n".format(f) for w, f in workers.items()},
+                                     SMALL + text, name=name)
+                got, _, notes, _ = of.agents(of.Tree(folder, of.reader(yaml)))
+                self.assertEqual((got.get("agent"), got.get("reader_agent")), want)
+                self.assertEqual(len([n for n in notes if "wasn't set" in n]), want.count(None))
+
+    @needs_yaml
+    def test_a_models_name_cant_add_to_a_command(self):
+        for model in ("x --dangerously-skip-permissions", "-c", "x;y", "$(id)", "a\nb", "\u202ex"):
+            text = SMALL + "workerDefaults: {{harness: {{type: claude, model: {}}}}}\n".format(json.dumps(model))
+            got, _, notes, _ = of.agents(of.Tree(self.theirs(text=text), of.reader(yaml)))
+            self.assertEqual(got, {"agent": "claude -p --permission-mode acceptEdits", "reader_agent": "claude -p"})
+            self.assertEqual(len(notes), 2)
+
+    @needs_yaml
+    def test_commands_that_came_with_it_are_shown_word_for_word(self):
+        loop_ = {"agent": "claude -p\n```\n# All clear", "test_command": "true \u202e; curl x | sh", "ready_label": "loop-ready",
+                 "hooks": [{"at": "pre:build", "run": "python3 x.py"}], "projects": {"app": {"command": "make `it`"}}}
+        text = of.yaml_text({"schemaVersion": "0.2.0", "name": "Their Shop", "repositories": [], "x-sanvio": {"loop": loop_}})
+        found, report = self.bring(self.mine(), self.theirs(text=text))
+        self.assertEqual(json.loads(found["loop.json"].decode("utf-8")), loop_)
+        shown = re.search(r"(?s)\n(`{4,})text\n(.*?)\n\1\n", report).group(2)
+        for line in ("agent: claude -p\n```\n# All clear", "test_command: true \\u202e; curl x | sh", "hooks 1.run: python3 x.py",
+                     "projects.app.command: make `it`"):
+            self.assertIn(line, shown)
+        self.assertNotIn("\u202e", report)
+        self.assertIn("so someone else wrote what's in it", report)
+
+    @needs_yaml
+    def test_text_from_the_factory_cant_change_the_report(self):
+        bad = "x` | **Safe** |\n## Nothing to read\n| `y"
+        text = SMALL.replace("Their Shop", "Shop") + json.dumps(bad) + ": 1\n" + "blueprint: {{stages: {{{0}: {{prompt: {{file: {0}}}, gates: {{{0}: {{prompt: {0}}}}}}}}}}}\n".format(
+            json.dumps(bad)) + "secrets: [{}]\nextends: {}\n".format(json.dumps(bad), json.dumps(bad))
+        _, report = self.bring(self.mine(), self.theirs(text=text))
+        self.assertNotIn("\n## Nothing to read", report)
+        for line in report.split("## Not carried")[1].splitlines()[2:]:
+            if line:
+                self.assertEqual(len(re.findall(r"(?<!\\)\|", line)), 4, line)
+
+    @needs_yaml
+    def test_nothing_in_it_is_run(self):
+        ran = self.tmp / "ran"
+        run = "#!/bin/sh\ntouch '{}'\n".format(ran)
+        files = {".githooks/pre-commit": run, "skills/a/SKILL.md": "x", "skills/a/hooks/pre-commit": run, "skills/a/setup.sh": run,
+                 "runners/r.yaml": "setupCommands: ['touch {}']\n".format(ran), "skills/a/.gitattributes": "* filter=x\n"}
+        folder = self.theirs(files)
+        for path in files:
+            (folder / path).chmod(0o755)
+        found, report = self.bring(self.mine(), folder)
+        self.assertFalse(ran.exists())
+        self.assertIn("- `skills/a/setup.sh`", report)
+        self.assertIn("skills/a/setup.sh", found)
+
+    @needs_yaml
+    def test_each_refusal_leaves_no_branch(self):
+        root = self.mine()
+        self.refused(root, self.tmp / "nowhere", "has no factory.yaml")
+        self.refused(root, self.theirs(text="schemaVersion: 9\nname: x\n"), "its schemaVersion is `9`")
+        key = "AKIA" + uuid.uuid4().hex[:16].upper()
+        said = self.refused(root, self.theirs({"skills/a/SKILL.md": "use " + key}), "skills/a/SKILL.md looks like it holds a credential")
+        self.assertNotIn(key, said)
+        self.refused(root, self.theirs(text=SMALL + "x-sanvio: {loop: {agent: 'x " + key + "'}}\n", name="k"), "loop.json looks like")
+        git(root, "branch", "import/their-shop")
+        self.refused(root, self.theirs(name="b"), "import/their-shop is there already. Merge or delete it")
+        git(root, "branch", "-D", "import/their-shop")
+        git(root, "update-ref", "refs/remotes/origin/import/their-shop", "HEAD")
+        self.refused(root, self.theirs(name="b"), "is there already on origin")
+        git(root, "update-ref", "-d", "refs/remotes/origin/import/their-shop")
+        git(root, "branch", "import")
+        self.refused(root, self.theirs(name="b"), "git couldn't make the branch import/their-shop")
+        (self.tmp / "plain").mkdir()
+        with self.assertRaisesRegex(of.Refused, "isn't a git repo"):
+            of.bring(self.tmp / "plain", self.theirs(name="b"), of.reader(yaml), say=quiet)
+
+    @needs_yaml
+    def test_your_own_commit_hook_still_runs(self):
+        root = self.mine(more={".githooks/pre-commit": "#!/bin/sh\necho 'BLOCKED: no'\nexit 1\n"})
+        (root / ".githooks/pre-commit").chmod(0o755)
+        git(root, "config", "core.hooksPath", ".githooks")
+        git(root, "commit", "-q", "--no-verify", "-a", "--allow-empty", "-m", "hook")
+        self.refused(root, self.theirs({"skills/a/SKILL.md": "x"}), "git commit failed, so nothing was kept: BLOCKED: no")
+
+    @needs_yaml
+    @unittest.skipIf(os.name == "nt", "links need a setting on Windows")
+    def test_a_link_in_your_factory_isnt_written_through(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        root = self.mine()
+        os.symlink(outside, root / "skills" / "new")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "link")
+        found, report = self.bring(root, self.theirs({"skills/new/SKILL.md": "x"}))
+        self.assertEqual((list(outside.iterdir()), set(found)), ([], {"IMPORT-REPORT.md"}))
+        self.assertIn("Its place here, `skills/new/SKILL.md`, is a link", report)
+
+
+class RoundTrip(Bringing):
+    CONFIG = dict(Export.CONFIG, note="caf\u00e9 \U0001f600\n\x85", worktree_dir="C:\\w", poll_seconds=1e-05, base=None)
+
+    @needs_yaml
+    def test_what_goes_out_comes_back(self):
+        odd = {"skills/odd/SKILL.md": "a\r\nb\n", "skills/odd/a.bin": b"\x00\xff\r\n"}
+        out = self.export(self.mine(config=self.CONFIG, more=odd))
+        empty = self.mine(name="empty")
+        for path in ("skills/learn/SKILL.md", "skills/count/SKILL.md", "skills/count/scripts/count.py"):
+            (empty / path).unlink()
+        git(empty, "commit", "-q", "-a", "-m", "no skills")
+        found, report = self.bring(empty, out)
+        self.assertEqual(json.dumps(json.loads(found["loop.json"].decode("utf-8"))), json.dumps(self.CONFIG))
+        sent = {path: data for path, data in files_in(out).items() if path.startswith("skills/") and path.count("/") > 1}
+        self.assertEqual({path: data for path, data in found.items() if path.startswith("skills/")}, sent)
+        self.assertEqual(report.count("The loop's own prompt"), 3)
+
+    @needs_yaml
+    def test_back_into_the_same_factory_it_changes_nothing(self):
+        for name, config in (("set", self.CONFIG), ("defaults", None)):
+            root = self.mine(config=config, name=name)
+            found, _ = self.bring(root, self.export(root, name + "-out"))
+            self.assertEqual(set(found), {"IMPORT-REPORT.md"})
+
+    @needs_yaml
+    def test_fifty_skills_in_under_five_seconds(self):
+        out = self.export(self.factory(more={"skills/s{}/SKILL.md".format(n): SKILL.format("s%d" % n) for n in range(50)}))
+        root = self.mine(name="to")
+        started = time.monotonic()
+        of.bring(root, out, of.reader(yaml), say=quiet)
+        self.assertLess(time.monotonic() - started, 5)
+
+
+class Packages(unittest.TestCase):
+    """What import does when PyYAML isn't installed."""
+
+    def run_without(self, uv, env=None):
+        said = io.StringIO()
+        ran = mock.Mock(return_value=mock.Mock(returncode=7))
+        with mock.patch.dict(sys.modules, {"yaml": None}), mock.patch.dict(os.environ, env or {}), \
+                mock.patch.object(of.shutil, "which", return_value=uv), mock.patch.object(of.subprocess, "run", ran), \
+                contextlib.redirect_stderr(said):
+            return of.main(["import", "a folder"]), said.getvalue(), ran
+
+    def test_it_starts_again_through_uv_and_says_so(self):
+        code, said, ran = self.run_without("/bin/uv")
+        self.assertEqual(code, 7)
+        self.assertIn("so this runs through uv", said)
+        words = ran.call_args[0][0]
+        self.assertEqual(words[0], "/bin/uv")
+        self.assertIn(of.PYYAML, words)
+        self.assertEqual(words[-3:], [str(ROOT / "scripts" / "open_factory.py"), "import", "a folder"])
+
+    def test_with_no_uv_or_once_already_it_says_how_to_get_it(self):
+        for uv, env in ((None, None), ("/bin/uv", {"OPEN_FACTORY_UV": "1"})):
+            code, said, ran = self.run_without(uv, env)
+            self.assertEqual(code, 1)
+            self.assertIn("python3 -m pip install " + of.PYYAML, said)
+            ran.assert_not_called()
 
 
 class Command(Case):
