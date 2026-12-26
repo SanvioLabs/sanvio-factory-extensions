@@ -707,10 +707,28 @@ class Import(Bringing):
 
     @needs_yaml
     def test_names_with_accents_written_another_way_are_the_same_place(self):
-        yours = {"skills/cafe\u0301/SKILL.md": "yours"}
-        found, _ = self.bring(self.mine(more=yours), self.theirs({"skills/caf\u00e9/SKILL.md": "theirs"}))
-        self.assertEqual({unicodedata.normalize("NFC", path) for path in found},
+        root = self.mine()
+        git(root, "config", "core.precomposeunicode", "false")  # committed as it would be on Linux
+        yours = root / "skills" / "cafe\u0301" / "SKILL.md"
+        yours.parent.mkdir()
+        yours.write_text("yours", encoding="utf-8")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "accent")
+        git(root, "config", "core.precomposeunicode", "true")  # and read on a Mac
+        branch = of.bring(root, self.theirs({"skills/caf\u00e9/SKILL.md": "theirs"}), of.reader(yaml), say=quiet)
+        names = subprocess.run(["git", "-C", str(root), "diff", "-z", "--name-only", "main", branch], check=True,
+                               capture_output=True).stdout.decode("utf-8").split("\0")[:-1]
+        self.assertEqual({unicodedata.normalize("NFC", name) for name in names},
                          {"IMPORT-REPORT.md", "skills/caf\u00e9/SKILL.md.imported"})
+
+    def test_git_may_list_an_accent_the_other_way(self):
+        root = self.mine()
+        got = of.Brought(root)
+        got.wrote = {"skills/cafe\u0301.md": b"x"}
+        line = "100644 {} 0\tskills/caf\u00e9.md\0".format(of.blob(b"x", "0" * 40)).encode("utf-8")
+        with mock.patch.object(of, "git", return_value=(0, line)), mock.patch.object(of, "told", return_value=(0, "")):
+            got.stage()
+        self.assertEqual(got.altered, {})
 
     @needs_yaml
     def test_no_room_for_a_checkout_leaves_nothing(self):
