@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-25 · usage: what your agents used, and about what it cost
+
+A new extension. `./factory usage` adds up the tokens and dollars of the loop's
+sessions by agent, model, repo, step, day or issue. Where an agent gives no
+dollars, as Codex doesn't, it estimates them from a price list and says so. A
+session it can't price is counted as unknown, never as $0. `--compare` shows the
+same tokens at other models' prices. `./factory usage sessions on` counts your own
+Claude Code and Codex sessions in this factory too, from then on.
+
+**Do:** needs version 2027.02 of the factory, which keeps the records. Then
+`./factory add usage` and `./factory usage`.
+
 ## 2026-12-25 · review-replies works with the loop's new lock
 
 From 2027.01 the loop's lock is more than a file, and `review-replies` lets go of
