@@ -832,10 +832,11 @@ class Brought:
     def stage(self):
         """Give git what was written. Refuse if it didn't take a file, and say where it stored one differently, as a
         factory's own line-ending rules ask it to."""
-        code_, said = told("add", "-f", "--pathspec-from-file=-", "--pathspec-file-nul", cwd=self.where,
-                           given=b"\0".join(os.fsencode(path) for path in self.paths))
+        # Not git add: it matches patterns, and on a Mac it can pass over a folder whose accents are written another way.
+        code_, said = told("update-index", "--add", "-z", "--stdin", cwd=self.where,
+                           given=b"".join(os.fsencode(path) + b"\0" for path in self.paths))
         if code_ != 0:
-            raise Refused("git add failed, so nothing was kept: {}".format(said))
+            raise Refused("git couldn't take the files, so nothing was kept: {}".format(said))
         held = {}
         for line in git("ls-files", "-s", "-z", cwd=self.where)[1].split(b"\0"):
             if line:
@@ -1163,8 +1164,9 @@ def write_import(tree, where, skills, stays, files):
                 run=run)
         done.add(path)
     for path in [path for path, why in stays.items() if why == GIT_RULES]:
-        yours = got.home(re.sub(r"^workers/[^/]+/", "", path))
-        if (where / yours).is_file() and (where / yours).read_bytes() == (tree.folder / path).read_bytes():
+        yours, theirs = got.home(re.sub(r"^workers/[^/]+/", "", path)), tree.folder / path
+        if (where / yours).is_file() and (where / yours).stat().st_size == theirs.stat().st_size <= MOST_BYTES and \
+                (where / yours).read_bytes() == theirs.read_bytes():
             got.same.append((code(path), code(yours)))
             done.add(path)
     used = {"schemaVersion", "name"}

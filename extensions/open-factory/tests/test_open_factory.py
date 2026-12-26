@@ -676,7 +676,7 @@ class Import(Bringing):
         real = of.told
 
         def forgets(*args, **more):
-            return (0, "") if args[0] == "add" else real(*args, **more)
+            return (0, "") if args[0] == "update-index" else real(*args, **more)
         with mock.patch.object(of, "told", forgets):
             self.refused(self.mine(), self.theirs({"skills/a/SKILL.md": "x"}), "git didn't take `skills/a/SKILL.md`")
 
@@ -715,11 +715,15 @@ class Import(Bringing):
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "accent")
         git(root, "config", "core.precomposeunicode", "true")  # and read on a Mac
-        branch = of.bring(root, self.theirs({"skills/caf\u00e9/SKILL.md": "theirs"}), of.reader(yaml), say=quiet)
+        # With a second skill: git add passed over the first one only when there was another path to find.
+        files = {"skills/caf\u00e9/SKILL.md": "theirs", "skills/caf\u00e9/new.md": "n", "skills/other/SKILL.md": "x"}
+        branch = of.bring(root, self.theirs(files), of.reader(yaml), say=quiet)
         names = subprocess.run(["git", "-C", str(root), "diff", "-z", "--name-only", "main", branch], check=True,
                                capture_output=True).stdout.decode("utf-8").split("\0")[:-1]
         self.assertEqual({unicodedata.normalize("NFC", name) for name in names},
-                         {"IMPORT-REPORT.md", "skills/caf\u00e9/SKILL.md.imported"})
+                         {"IMPORT-REPORT.md", "skills/caf\u00e9/SKILL.md.imported", "skills/caf\u00e9/new.md",
+                          "skills/other/SKILL.md"})
+        self.assertEqual(len({name.split("/")[1] for name in names if "caf" in name}), 1)  # one folder, not two
 
     def test_git_may_list_an_accent_the_other_way(self):
         root = self.mine()
@@ -906,6 +910,18 @@ class RoundTrip(Bringing):
         found, report = self.bring(root, self.export(root))
         self.assertEqual(set(found), {"IMPORT-REPORT.md"})
         self.assertIn("| `skills/odd/.gitattributes` | `skills/odd/.gitattributes` |", report)
+
+    @needs_yaml
+    def test_a_different_git_attributes_isnt_read(self):
+        root = self.mine(more={"skills/odd/SKILL.md": "x", "skills/odd/.gitattributes": "*.x binary\n"})
+        folder, real = self.theirs({"skills/odd/SKILL.md": "x", "skills/odd/.gitattributes": "*.x binary, and more\n"}), Path.read_bytes
+
+        def read(path):
+            self.assertFalse(path.name == ".gitattributes" and folder.resolve() in path.resolve().parents, "it was read")
+            return real(path)
+        with mock.patch.object(Path, "read_bytes", read):
+            _, report = self.bring(root, folder)
+        self.assertIn("| `skills/odd/.gitattributes` |", report.split("## Not carried")[1])
 
     @needs_yaml
     def test_windows_line_endings_are_no_slower(self):
