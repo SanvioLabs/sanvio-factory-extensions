@@ -6,6 +6,8 @@ Standard library only, Python 3.9+.
 import http.client
 import json
 import os
+import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -260,6 +262,24 @@ class Serving(unittest.TestCase):
         self.assertNotIn(self.server.key, page)
         self.assertIn("default-src 'none'", res.getheader("Content-Security-Policy"))
         self.assertNotEqual(page, self.ask("GET", "/")[1])
+
+    def test_the_key_is_never_on_a_command_line(self):
+        address = self.server.address()
+        with mock.patch.object(voice.webbrowser, "open") as opened:
+            folder = voice.open_browser(address)
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.assertNotIn(self.server.key, opened.call_args[0][0])
+        self.assertTrue(opened.call_args[0][0].startswith("file:"))
+        self.assertIn(json.dumps(address), (folder / "open.html").read_text(encoding="utf-8"))
+        if os.name == "posix":
+            self.assertEqual(folder.stat().st_mode & 0o077, 0)
+
+    def test_a_request_that_never_arrives_is_let_go(self):
+        self.assertEqual(voice.Handler.timeout, 10)
+        with mock.patch.object(voice.Handler, "timeout", 0.3):
+            with socket.create_connection(self.server.server_address, timeout=5) as idle:
+                idle.sendall(b"POST /api/say HTTP/1.1\r\nContent-Length: 50\r\n\r\n{")
+                self.assertEqual(idle.recv(10), b"")
 
     def test_no_key_a_wrong_key_or_another_host_is_refused(self):
         body = json.dumps({"text": "help"})
