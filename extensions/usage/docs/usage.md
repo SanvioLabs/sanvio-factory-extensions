@@ -43,6 +43,20 @@ An estimate can be off in these ways:
 `--compare` is a guide and not a forecast. Another model would use a different
 number of tokens for the same work, and might need more rounds.
 
+## Have the budget count it
+
+`max_issue_cost_usd` in `loop.json` stops an issue that has spent too much. It
+can't see an agent that reports no dollars, unless you add one line:
+
+```json
+{"max_issue_cost_usd": 5, "cost": "usage"}
+```
+
+The loop then adds the estimate for each such session, and says the total is
+estimated. It's checked before each agent starts, so an issue can go over by one
+session. A session whose cost is unknown isn't counted, and the log says so once an
+issue. `"stop_on_unknown_cost": true` blocks the issue instead.
+
 ## Prices
 
 `scripts/usage_prices.json` holds each model's prices, the day they were checked

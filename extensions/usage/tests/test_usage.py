@@ -221,6 +221,17 @@ class Compare(Case):
         self.assertIn("nothing to compare", self.say("--compare"))
 
 
+@unittest.skipUnless((ROOT / "scripts" / "adapters" / "cost" / "__init__.py").exists(), "a factory from 2027.02 on")
+class Budget(Case):
+    def test_the_loops_budget_uses_these_prices(self):
+        import adapters
+        with mock.patch.dict(sys.modules):
+            cost = adapters.load("cost", "usage", None, {})
+        self.assertAlmostEqual(cost.estimate(self.record()), 3)
+        self.assertEqual(cost.estimate(self.record(reported_usd=0.5)), 0.5)
+        self.assertIsNone(cost.estimate(self.record(**NOTHING)))
+
+
 class MakePrices(unittest.TestCase):
     def build(self, ours, theirs, model="claude-x-1", mode="chat"):
         lite = {model: dict({"litellm_provider": "anthropic", "mode": mode}, **ours)}

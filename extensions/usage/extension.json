@@ -4,6 +4,7 @@
   "commands": {"usage": {"script": "scripts/usage.py", "help": "What the loop's agents used, and about what it cost"}},
   "files": [
     {"from": "extensions/usage/scripts/usage.py", "to": "scripts/usage.py"},
+    {"from": "extensions/usage/scripts/adapters/cost/usage.py", "to": "scripts/adapters/cost/usage.py"},
     {"from": "extensions/usage/scripts/usage_prices.json", "to": "scripts/usage_prices.json"},
     {"from": "extensions/usage/scripts/usage_make_prices.py", "to": "scripts/usage_make_prices.py"},
     {"from": "extensions/usage/docs/usage.md", "to": "docs/usage.md"},
@@ -17,8 +18,9 @@
       "| [`usage.md`](usage.md) | What the loop's agents used and about what it cost, and how far to trust an estimate. From the `usage` extension |"
     ]
   },
-  "loop_keys": ["usage"],
+  "loop_keys": ["usage", "cost"],
   "setup": [
-    "Run the loop on an issue, then ./factory usage. It needs version 2027.02 of the factory or later, which is the first to keep the records"
+    "Run the loop on an issue, then ./factory usage. It needs version 2027.02 of the factory or later, which is the first to keep the records",
+    "To have max_issue_cost_usd count an agent that reports no cost, such as Codex, set \"cost\": \"usage\" in loop.json"
   ]
 }
