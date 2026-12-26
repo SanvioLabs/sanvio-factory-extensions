@@ -1,6 +1,6 @@
 # What your agents used
 
-The `usage` extension shows the tokens each agent session used and about what it
+The `usage` extension shows the tokens each of the loop's agent sessions used and about what it
 cost, whichever agent did the work. Codex reports tokens and no dollars, so
 without this its cost can't be seen.
 
@@ -14,11 +14,36 @@ It opens no connection, and the records hold no prompt or reply.
 |---|---|
 | `./factory usage` | The last 30 days, by agent and model, with a total |
 | `./factory usage --issue 12` | Each session of one issue. Add `--repo you/app` if two repos have a #12 |
-| `./factory usage --by step` | The same, added up by `step`, `agent`, `model`, `repo`, `day` or `issue` |
+| `./factory usage --by step` | The same, added up by `who`, `step`, `agent`, `model`, `repo`, `day` or `issue` |
 | `./factory usage --days 90` | Further back. The loop keeps 90 days unless you set `SANVIO_KEEP_DAYS` |
 | `./factory usage --compare` | The same tokens at every model's prices |
 | `./factory usage --csv usage.csv` | Every line behind the report, for a spreadsheet |
 | `./factory usage prices` | How old the price list is, and which of your models it lacks |
+
+## Count your own sessions
+
+A session you hold with Claude Code or Codex yourself isn't in the loop's records.
+To count those too:
+
+```bash
+./factory usage sessions on     # from now on, in this clone only
+./factory usage                 # yours and the loop's apart, then one total
+./factory usage --who me        # only yours, or --who loop
+./factory usage sessions off
+```
+
+It reads the files those tools already keep on your machine, each time you ask for
+a report. It counts sessions you started in this factory's folder or in a project
+under it, and only what they used after you turned it on. It takes how many tokens,
+which model, the session's ID, the folder and the time, and never what was said.
+
+- The loop's own sessions are in those files too. They're left out, so nothing
+  counts twice.
+- Neither tool promises its file format. If a file can't be read, the report says
+  how many it skipped.
+- Your own sessions have no issue, step or repo, and Claude Code's files give no
+  dollars, so their cost is always an estimate.
+- No other agent's own sessions are read.
 
 ## Read the cost
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the loop's agents used, and about what it cost (SPEC-018 in the skeleton).
+"""What the loop's agents and your own sessions used, and about what it cost (SPEC-018 in the skeleton).
 
     ./factory usage                    # the last 30 days, by agent and model
     ./factory usage --issue 12         # each session of one issue
@@ -7,8 +7,11 @@
     ./factory usage --compare          # the same tokens at each model's prices
     ./factory usage --csv usage.csv    # every line behind the report, to open in a spreadsheet
     ./factory usage prices             # how old the price list is, and which models it lacks
+    ./factory usage sessions on        # count your own Claude Code and Codex sessions here too, from now on
+    ./factory usage --who me           # only those, or only the loop's with --who loop
 
-It reads the records the loop keeps in .loop/usage.jsonl, for the factory and for each of its projects. A cost is
+It reads the records the loop keeps in .loop/usage.jsonl, for the factory and for each of its projects, and, once
+turned on, the files Claude Code and Codex keep of your own sessions (usage_sessions.py). A cost is
 "reported" when the agent gave it and "estimated" when it's worked out from usage_prices.json, and a session with
 neither is counted as unknown, never as $0. An estimate is what the tokens cost at a provider's standard API price:
 on a subscription that isn't a bill. Nothing here opens a connection. Standard library only, Python 3.9+.
@@ -24,14 +27,17 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import usage_sessions  # noqa: E402 (beside this file)
+
 ROOT = Path(__file__).resolve().parent.parent
 PRICES = Path(__file__).resolve().parent / "usage_prices.json"
 VERSION = 1  # of a record, as the loop writes it
 STALE = 60  # days after which the price list gets a warning
 COUNTS = ("input", "cache_read", "cache_write", "output")
 RATES = COUNTS + ("cache_write_1h",)
-GROUPS = ("agent", "model", "repo", "step", "day", "issue")
-COLUMNS = ("time", "repo", "issue", "round", "step", "agent", "model", "session") + COUNTS + ("credits", "seconds", "ok")
+GROUPS = ("who", "agent", "model", "repo", "step", "day", "issue")
+COLUMNS = ("time", "who", "repo", "issue", "round", "step", "agent", "model", "session") + COUNTS + ("credits", "seconds", "ok")
 MAKERS = ("anthropic", "openai", "google")  # a name such as anthropic/claude-x is that maker's own price
 
 
@@ -117,9 +123,9 @@ def files(root):
 
 
 def records(root, days=30, now=None):
-    """([record], lines that couldn't be read) from the last so many days, oldest first."""
+    """([record], lines and files that couldn't be read) from the last so many days, oldest first."""
     oldest = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    kept, skipped = [], 0
+    kept, skipped, taken = [], 0, set()
     for path in files(root):
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:
@@ -129,9 +135,14 @@ def records(root, days=30, now=None):
                     found = None
                 if not isinstance(found, dict) or found.get("v") != VERSION or not isinstance(found.get("time"), str):
                     skipped += bool(line.strip())
-                elif found["time"] >= oldest:
+                    continue
+                if found.get("session"):
+                    taken.add(found["session"])  # older than asked for too, so it's never taken for a person's
+                if found["time"] >= oldest:
                     kept.append(found)
-    return sorted(kept, key=lambda record: record["time"]), skipped
+    own, unread = usage_sessions.own(root, taken)
+    kept += [record for record in own if record["time"] >= oldest]
+    return sorted(kept, key=lambda record: record["time"]), (skipped, unread)
 
 
 def session(record, number):
@@ -197,6 +208,8 @@ def label(record, group):
     if group == "day":
         return record["time"][:10]
     value = record.get(group)
+    if group == "who":
+        return "you" if value == "me" else "the loop"
     if group == "issue" and value is not None:
         return "{}#{}".format(record.get("repo") or "", value)
     return "not said" if value is None else str(value)
@@ -214,7 +227,7 @@ def summary(found, models, groups):
             one.add(key, record, kind, value)
         if reason:
             why[reason] += 1
-    order = sorted(sums) if groups == ["day"] else sorted(
+    order = sorted(sums) if groups[-1] == "day" else sorted(
         sums, key=lambda name: (-sum(sums[name].kinds.values()), name))
     print("\n".join(table(list(groups) + ["sessions"] + HEAD, [list(name) + sums[name].cells() for name in order],
                           len(groups))))
@@ -247,8 +260,28 @@ def ending(total, why, listed, skipped):
     if why:
         print("Unknown, so not in the dollars: " + "; ".join(
             "{} ({} line{})".format(reason, count, "" if count == 1 else "s") for reason, count in why.most_common()) + ".")
-    if skipped:
-        print("Skipped {} line{} this version can't read.".format(skipped, "" if skipped == 1 else "s"))
+    unread(skipped)
+
+
+def unread(skipped):
+    lines, sessions = skipped
+    if lines:
+        print("Skipped {} line{} this version can't read.".format(lines, "" if lines == 1 else "s"))
+    if sessions:
+        print("Skipped {} of your own session files, which this version can't read.".format(sessions))
+
+
+def own_sessions(root, turn):
+    """What ./factory usage sessions says, after turning it on or off."""
+    if turn:
+        usage_sessions.turn(root, turn == "on")
+    since = usage_sessions.turned_on(root)
+    if since:
+        print("Your own sessions here count from {} UTC, in this clone only. It reads the files Claude Code and Codex keep "
+              "on this machine, for how many tokens and which model, and never what was said.".format(
+                  since[:16].replace("T", " ")))
+    else:
+        print("Your own sessions aren't counted. ./factory usage sessions on counts them from then on.")
 
 
 def age(listed, today=None):
@@ -320,7 +353,10 @@ def write_csv(found, models, path):
 
 def main(argv=None, root=ROOT):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("what", nargs="?", choices=("prices",), help="how old the price list is, and what it lacks")
+    parser.add_argument("what", nargs="?", choices=("prices", "sessions"),
+                        help="prices: how old the list is, and what it lacks. sessions: whether your own are counted")
+    parser.add_argument("turn", nargs="?", choices=("on", "off"), help="with sessions: count your own, or stop")
+    parser.add_argument("--who", choices=("loop", "me"), help="only the loop's sessions, or only your own")
     parser.add_argument("--days", type=int, default=30, help="how far back to look (30)")
     parser.add_argument("--issue", type=int, help="one issue, a line for each session")
     parser.add_argument("--repo", help="one repo, as owner/name")
@@ -334,26 +370,33 @@ def main(argv=None, root=ROOT):
     try:
         if args.days < 1:
             raise Refused("--days takes 1 or more")
+        if args.turn and args.what != "sessions":
+            raise Refused("on and off go with sessions: ./factory usage sessions {}".format(args.turn))
+        if args.what == "sessions":
+            own_sessions(root, args.turn)
+            return 0
         listed, models = price_list(root)
         found, skipped = records(root, args.days)
-        found = [record for record in found if (args.issue is None or record.get("issue") == args.issue)
+        found = [record for record in found if (args.who is None or (record.get("who") == "me") == (args.who == "me"))
+                 and (args.issue is None or record.get("issue") == args.issue)
                  and (args.repo is None or str(record.get("repo")).lower() == args.repo.lower())]
         if args.what == "prices":
             about_prices(found, listed, models)
         elif not found:
             print("No sessions recorded in the last {} days{}.".format(
-                args.days, "" if args.issue is None and args.repo is None else " for that"))
+                args.days, "" if args.issue is None and args.repo is None and args.who is None else " for that"))
             if not files(root):
                 print("The loop keeps them from version 2027.02 of the factory on, each time it runs an agent.")
-            if skipped:
-                print("Skipped {} lines this version can't read.".format(skipped))
+            unread(skipped)
         elif args.csv:
             write_csv(found, models, args.csv)
         elif args.compare:
             compare(found, models)
         else:
-            say = each(found, models) if args.issue is not None and not args.by else summary(
-                found, models, [args.by] if args.by else ["agent", "model"])
+            groups = [args.by] if args.by else ["agent", "model"]
+            if len({record.get("who") == "me" for record in found}) > 1 and "who" not in groups:
+                groups.insert(0, "who")  # apart, and the total adds them up
+            say = each(found, models) if args.issue is not None and not args.by else summary(found, models, groups)
             ending(*say, listed, skipped)
         age(listed)
     except Refused as why:

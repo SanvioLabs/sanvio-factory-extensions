@@ -8,7 +8,8 @@ A new extension. `./factory usage` adds up the tokens and dollars of the loop's
 sessions by agent, model, repo, step, day or issue. Where an agent gives no
 dollars, as Codex doesn't, it estimates them from a price list and says so. A
 session it can't price is counted as unknown, never as $0. `--compare` shows the
-same tokens at other models' prices.
+same tokens at other models' prices. `./factory usage sessions on` counts your own
+Claude Code and Codex sessions in this factory too, from then on.
 
 **Do:** needs version 2027.02 of the factory, which keeps the records. Then
 `./factory add usage` and `./factory usage`.
