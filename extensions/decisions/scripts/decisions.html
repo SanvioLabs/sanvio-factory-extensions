@@ -122,7 +122,7 @@ footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
 <figure id="when"><figcaption>Decisions over time</figcaption></figure>
 <figure id="alike"><figcaption>Did you decide the same way before?</figcaption></figure>
 </div>
-<p class="soft" id="dots">Each dot is a similar earlier decision in the same project, up to 5. A filled dot means you decided the same way that time.</p>
+<p class="soft" id="dots">Each dot is a similar earlier decision in the same project, up to 5, whose answer can be compared. A filled dot means you decided the same way that time.</p>
 <ul id="list"></ul>
 <p class="none" id="none" hidden>No decisions match.</p>
 <nav id="pages" aria-label="Pages" hidden>
@@ -134,6 +134,45 @@ footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
 </main>
 <footer id="foot"></footer>
 <script type="application/json" id="data" nonce="__NONCE__">__DATA__</script>
+<script nonce="__NONCE__" id="sums">
+"use strict";
+// What the page works out, apart from the page itself, so the tests can run it.
+const many = (count, one, more) => count.toLocaleString() + " " + (count === 1 ? one : more || one + "s");
+const percent = (part, whole) => Math.round(100 * part / whole);
+const size = bytes => bytes < 1024 ? many(bytes, "byte") : bytes < 1048576 ? Math.round(bytes / 1024) + " KB"
+  : (bytes / 1048576).toFixed(1) + " MB";
+const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+
+// Typed words may agree with the recommendation or not, so they aren't counted as either.
+const judged = one => one.recommended !== null && one.chosen.length > 0;
+const against = one => judged(one) && !one.chosen.includes(one.recommended);
+const DAY = 86400000;
+const at = day => Date.parse(day + "T00:00:00Z");
+const start = (time, unit) => {
+  const day = new Date(time);
+  if (unit === "week") return time - (day.getUTCDay() + 6) % 7 * DAY;
+  return unit === "month" ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1) : time;
+};
+const next = (time, unit) => unit === "month"
+  ? Date.UTC(new Date(time).getUTCFullYear(), new Date(time).getUTCMonth() + 1, 1) : time + (unit === "week" ? 7 : 1) * DAY;
+// The bars for the dates asked for, in days, weeks or months by how long that is. The other filters leave them be.
+const periods = (first, latest, from, to) => {
+  let begin = from > first ? from : first, end = to && to < latest ? to : latest;
+  if (begin > end) [begin, end] = [first, latest];
+  const span = (at(end) - at(begin)) / DAY, unit = span < 31 ? "day" : span < 182 ? "week" : "month", starts = [];
+  for (let time = start(at(begin), unit); time <= at(end); time = next(time, unit)) starts.push(time);
+  return {unit, starts};
+};
+const KINDS = [["Nothing to compare", one => !one.near], ["Never", one => one.near > 0 && !one.same],
+  ["Less than half the time", one => one.same > 0 && one.same * 2 < one.near],
+  ["Half the time or more", one => one.same > 0 && one.same * 2 >= one.near && one.same < one.near],
+  ["Every time", one => one.near > 0 && one.same === one.near]];
+const fits = (one, asked) => (!asked.project || one.project === asked.project)
+  && (!asked.from || one.day >= asked.from) && (!asked.to || one.day <= asked.to)
+  && (!asked.word || [one.question, one.said || "", ...one.options].join("\n").toLowerCase().includes(asked.word))
+  && (!asked.kind || (asked.kind === "against" ? against(one) : asked.kind === "said" ? one.said !== null
+    : asked.kind === "models" ? Object.keys(one.models).length > 0 : one.by === "agent"));
+</script>
 <script nonce="__NONCE__">
 "use strict";
 const data = JSON.parse(document.getElementById("data").textContent);
@@ -144,25 +183,19 @@ const el = (tag, cls, ...kids) => {
   made.append(...kids.filter(kid => kid !== null && kid !== undefined));
   return made;
 };
-const many = (count, one, more) => count.toLocaleString() + " " + (count === 1 ? one : more || one + "s");
-const percent = (part, whole) => Math.round(100 * part / whole);
-const size = bytes => bytes < 1024 ? many(bytes, "byte") : bytes < 1048576 ? Math.round(bytes / 1024) + " KB"
-  : (bytes / 1048576).toFixed(1) + " MB";
-const against = one => one.recommended !== null && !one.chosen.includes(one.recommended);
-const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 
 $("state").textContent = (data.on ? "New decisions are being saved. " : "Saving is off, so new decisions aren't added. ")
   + "This page was made on " + new Date(data.made.replace(" ", "T")).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) + ".";
 const total = (name, value, note) => $("totals").append(
   el("div", "", el("dt", "", name), el("dd", "", value, note ? el("small", "", note) : null)));
 const all = data.choices;
-const advised = all.filter(one => one.recommended !== null);
+const advised = all.filter(judged);
 const dated = day => new Date(day + "T00:00:00Z").toLocaleDateString(undefined, {timeZone: "UTC", dateStyle: "medium"});
 total("Decisions saved", all.length.toLocaleString(), all.length ? "since " + dated(all[all.length - 1].day) : "");
 total("Storage used", size(data.bytes), "decisions are deleted after " + many(data.keep_days, "day"));
 total("Projects", new Set(all.map(one => one.project)).size.toLocaleString());
 if (advised.length) total("You chose differently", advised.filter(against).length.toLocaleString(),
-  "of " + many(advised.length, "time") + " your agent recommended an answer");
+  "of " + many(advised.length, "recommendation") + ", not counting answers you typed");
 total("Models giving opinions", data.asked.length ? list(data.asked) : "None");
 
 let shown = false;
@@ -199,9 +232,8 @@ const row = one => {
   const pips = el("span", "pips");
   for (let i = 0; i < one.near; i++) pips.append(el("i", i < one.same ? "yes" : ""));
   pips.setAttribute("aria-hidden", "true");
-  const fit = one.near ? el("span", "fit", pips, el("small", "", one.chosen.length
-    ? one.same + " of " + one.near + " were the same" : one.near + " similar before"))
-    : el("span", "fit", el("small", "", "Nothing similar before"));
+  const fit = one.near ? el("span", "fit", pips, el("small", "", one.same + " of " + one.near + " were the same"))
+    : el("span", "fit", el("small", "", "Nothing to compare"));
   const top = el("summary", "", el("span", "", el("b", "", one.question),
     el("small", "", dated(one.day) + ", " + one.project + ". Your answer: "), said.join(", "),
     against(one) ? el("small", "", " (your agent recommended something else)") : null), fit);
@@ -254,57 +286,33 @@ const histogram = (id, groups, hint) => {
   says.setAttribute("aria-live", "polite");
   figure.replaceChildren(figure.querySelector("figcaption"), plot, names, says);
 };
-const DAY = 86400000;
-const at = day => Date.parse(day + "T00:00:00Z");
 const named = (time, how) => new Date(time).toLocaleDateString(undefined, {timeZone: "UTC", ...how});
 const days = all.map(one => one.day).sort();
 const first = days[0], latest = days[days.length - 1];
-let unit = "day";
-const start = time => {
-  const day = new Date(time);
-  if (unit === "week") return time - (day.getUTCDay() + 6) % 7 * DAY;
-  return unit === "month" ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1) : time;
-};
-const next = time => unit === "month" ? Date.UTC(new Date(time).getUTCFullYear(), new Date(time).getUTCMonth() + 1, 1)
-  : time + (unit === "week" ? 7 : 1) * DAY;
-const saying = (name, ones) => name + ": " + many(ones.length, "decision") + (ones.some(one => one.recommended !== null)
+const saying = (name, ones) => name + ": " + many(ones.length, "decision") + (ones.some(judged)
   ? ". You chose differently from your agent in " + ones.filter(against).length.toLocaleString() + "." : ".");
 const dates = () => [$("from").value, $("to").value];
 const charts = found => {
   $("charts").hidden = !all.length;
   if (!all.length) return;
-  // The bars cover the dates asked for, in days, weeks or months by how long that is. The other filters leave them be.
-  const [from, to] = dates(), periods = new Map();
-  let begin = from > first ? from : first, end = to && to < latest ? to : latest;
-  if (begin > end) [begin, end] = [first, latest];
-  const span = (at(end) - at(begin)) / DAY;
-  unit = span < 31 ? "day" : span < 182 ? "week" : "month";
-  for (let time = start(at(begin)); time <= at(end); time = next(time)) periods.set(time, []);
-  for (const one of found) periods.get(start(at(one.day))).push(one);
-  histogram("when", [...periods].map(([time, ones]) => ({count: ones.length,
+  const {unit, starts} = periods(first, latest, ...dates()), groups = new Map(starts.map(time => [time, []]));
+  for (const one of found) groups.get(start(at(one.day), unit)).push(one);
+  histogram("when", [...groups].map(([time, ones]) => ({count: ones.length,
     name: named(time, unit === "month" ? {month: "short"} : {month: "short", day: "numeric"}),
     says: saying((unit === "week" ? "Week of " : "") + named(time, unit === "month" ? {month: "long", year: "numeric"}
       : {month: "long", day: "numeric", year: "numeric"}), ones)})), "Each bar is one " + unit + ".");
-  const picked = found.filter(one => one.chosen.length);
-  const kinds = [["Nothing similar", one => !one.near], ["Never", one => one.near && !one.same],
-    ["Less than half the time", one => one.same && one.same * 2 < one.near],
-    ["Half the time or more", one => one.same * 2 >= one.near && one.same && one.same < one.near],
-    ["Every time", one => one.near && one.same === one.near]];
-  histogram("alike", kinds.map(([name, fits]) => {
-    const ones = picked.filter(fits);
+  histogram("alike", KINDS.map(([name, is]) => {
+    const ones = found.filter(is);
     return {name, count: ones.length, says: saying(name, ones)};
-  }), "Compares similar earlier questions. Typed answers aren't counted.");
+  }), "Looks at similar earlier questions. Most answers you typed can't be compared.");
 };
 
 const EACH = 25;
 let page = 0, last = 0, drawn = "";
 const draw = () => {
-  const word = $("find").value.trim().toLowerCase(), project = $("project").value, kind = $("kind").value;
   const [from, to] = dates(), reversed = from && to && from > to;
-  const found = all.filter(one => (!project || one.project === project) && (!from || one.day >= from) && (!to || one.day <= to)
-    && (!word || [one.question, one.said || "", ...one.options].join("\n").toLowerCase().includes(word))
-    && (!kind || (kind === "against" ? against(one) : kind === "said" ? one.said !== null
-      : kind === "models" ? Object.keys(one.models).length > 0 : one.by === "agent")));
+  const asked = {word: $("find").value.trim().toLowerCase(), project: $("project").value, kind: $("kind").value, from, to};
+  const found = all.filter(one => fits(one, asked));
   last = Math.max(0, Math.ceil(found.length / EACH) - 1);
   page = Math.min(page, last);
   const before = page * EACH, shown = found.slice(before, before + EACH);
@@ -318,9 +326,8 @@ const draw = () => {
   // Not disabled, which would drop the keyboard's place on the first and last page.
   $("newer").setAttribute("aria-disabled", page === 0);
   $("older").setAttribute("aria-disabled", page === last);
-  const asked = JSON.stringify([word, project, kind, from, to]);
-  if (asked !== drawn) charts(found);
-  drawn = asked;
+  if (JSON.stringify(asked) !== drawn) charts(found);
+  drawn = JSON.stringify(asked);
   $("dots").hidden = !found.length;
   $("none").hidden = found.length > 0;
   $("none").textContent = reversed ? "The From date is after the To date." : all.length ? "No decisions match." : "No decisions saved yet.";

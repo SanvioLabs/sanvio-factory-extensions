@@ -103,7 +103,8 @@ To correct a choice, delete it.
 
 The page lists your decisions newest first, 25 to a page. Search them by word, project,
 kind or dates. Each has up to five dots, one for each similar earlier decision, and a
-filled dot means you decided the same way that time. So a row of filled dots is
+filled dot means you decided the same way that time. One you typed, or whose answer
+isn't an option this time, can't be compared, so it gets no dot. So a row of filled dots is
 something you decide the same way every time.
 
 At the top, bars show how often each second opinion matched what you decided, beside
@@ -171,10 +172,11 @@ nothing sends it anywhere.
 
 `like` shows only the current project's choices. The hook knows the project only
 from the folder the agent is in when it asks, usually the factory's root. So `like`
-and `ask` note the project the agent named, and your answer to the same question,
-with the same options, is filed under it. An answer to a question the agent didn't
-check first is filed under the factory, whichever project it was about. A session started inside `projects/` doesn't have the hook, and records nothing. **If your projects
-belong to different customers, leave this off.** One customer's question could be
+and `ask` note the project the agent named, and your answer in that session to the
+same question, with the same options, is filed under it. An answer to a question the
+agent didn't check first is filed under the factory, whichever project it was about.
+A session started inside `projects/` doesn't have the hook, and records nothing. **If
+your projects belong to different customers, leave this off.** One customer's question could be
 shown while you work on another's.
 
 ## Whether it's any use
@@ -186,6 +188,9 @@ agent's recommendation:
   came before each choice.
 - **Each model.** It counts how often you chose what the model picked, for the
   questions it was asked while recording was on.
+
+Answers you only typed aren't counted, since nobody can say whether "yes, but run the
+tests first" went with the recommendation.
 
 It also says how often each disagreed with the recommendation, and how often it
 was right when it did. It gives no result from fewer than 20 comparisons. If you

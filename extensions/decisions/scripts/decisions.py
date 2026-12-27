@@ -67,6 +67,7 @@ MODEL_WAIT = 100
 MODEL_TOKENS = 32000  # the most a Bedrock model may write, its hidden reasoning included
 ASKED_KEPT = 7  # days a model's pick waits for the person's answer to the same question
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,39}\Z")
+SESSION = "CLAUDE_CODE_SESSION_ID"  # what Claude Code calls the session, for the commands it runs and for a hook
 IN_LOOP = "SANVIO_LOOP"  # the loop sets it for the agents it starts: nobody is asked there
 WHEN = "%Y-%m-%dT%H:%M:%SZ"
 MARK = re.compile(r"\s{0,20}\(recommended\)\s{0,20}\Z", re.I)
@@ -207,6 +208,8 @@ class Record:
             return 0, [], []
         oldest = (self.now - timedelta(days=keep_days(self.root))).strftime(WHEN)
         last, kept, unread, self.dropped = 0, [], [], 0
+        for left in self.folder.glob("decisions-*.tmp"):  # from a write that was cut off
+            left.unlink()
         for line in lines:
             if not line.strip():
                 continue
@@ -229,8 +232,9 @@ class Record:
         return last, kept, unread
 
     def _write(self, last, kept, unread):
-        for left in self.folder.glob("decisions-*.tmp"):  # from a write that was cut off
-            left.unlink()
+        if self.dropped:
+            self._drop_page()
+            self.dropped = 0
         handle, name = tempfile.mkstemp(".tmp", "decisions-", str(self.folder))  # readable by its owner only
         try:
             with open(handle, "w", encoding="utf-8", newline="\n") as out:
@@ -239,8 +243,6 @@ class Record:
                     out.write(json.dumps(one, ensure_ascii=False) + "\n")
                 out.writelines(line + "\n" for line in unread)
             os.replace(name, str(self.path))
-            if self.dropped:
-                self._drop_page()
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(name)
@@ -250,32 +252,39 @@ class Record:
         with contextlib.suppress(FileNotFoundError):
             self.page.unlink()
 
-    def write_page(self, text):
-        """Write the page beside the record, for its owner only."""
+    def write_page(self, text, shown):
+        """Write the page beside the record, for its owner only, and say whether it was. It isn't when a choice in it
+        has been deleted since it was made. shown is the ids in it."""
         with locked(self.folder):
+            _last, kept, _unread = self._read()
+            if not set(shown) <= {one["id"] for one in kept}:
+                return False
             handle, name = tempfile.mkstemp(".tmp", "decisions-", str(self.folder))
             with open(handle, "w", encoding="utf-8", newline="\n") as out:
                 out.write(text)
             os.replace(name, str(self.page))
-        return self.page
+        return True
 
     def read(self):
-        """(the choices still kept, oldest first, and how many lines this version can't read)."""
+        """(the choices still kept, oldest first, and how many lines this version can't read). What's past its days
+        goes for good."""
         if not self.path.exists() and not self.path.is_symlink():
             return [], 0
         with locked(self.folder):
-            _last, kept, unread = self._read()
+            last, kept, unread = self._read()
+            if self.dropped:
+                self._write(last, kept, unread)
         return kept, len(unread)
 
-    def add(self, choices):
-        """Add them, and drop what's past its days. Gives back their ids."""
+    def add(self, choices, session=None):
+        """Add them, and drop what's past its days. Gives back their ids. session is the one they were answered in."""
         with locked(self.folder):
             last, kept, unread = self._read()
             ids = []
             for one in choices:
                 last += 1
                 ids.append(last)
-                used = asked_about(self.asked, one)
+                used = asked_about(self.asked, one, session)
                 self.asked = [asked for asked in self.asked if asked is not used]
                 picks = used["models"] if used else {}
                 if used:
@@ -285,17 +294,18 @@ class Record:
             self._write(last, kept, unread)
         return ids
 
-    def note_question(self, project, question, options, picks=None):
+    def note_question(self, project, question, options, picks=None, session=None):
         """Keep that a question was checked, until the person answers it: which project it's about, which the question
-        box can't tell, and what each model picked, for `score`. It takes the place of an earlier check, but without
-        picks of its own it leaves that one's."""
+        box can't tell, and what each model picked, for `score`. It takes the place of the session's earlier check,
+        but without picks of its own it leaves that one's, and their date."""
         now = {"at": self.now.strftime(WHEN), "project": project, "question": question, "options": options,
-               "models": picks or {}}
+               "models": picks or {}, "session": session}
         with locked(self.folder):
             last, kept, unread = self._read()
-            before = [one for one in self.asked if one["project"] == project and same_question(one, now)]
-            if picks is None and before:
-                now["models"] = before[-1]["models"]
+            before = [one for one in self.asked if same_question(one, now) and one.get("session") == session
+                      and (session or one["project"] == project)]
+            if picks is None and before and before[-1]["project"] == project and before[-1]["models"]:
+                now.update(models=before[-1]["models"], at=before[-1]["at"])
             self.asked = [one for one in self.asked if one not in before][-19:] + [now]
             self._write(last, kept, unread)
 
@@ -307,7 +317,7 @@ class Record:
             gone = len(kept) - len(left) + (len(unread) if number is None else 0)
             if number is None:
                 self.asked = []
-            if gone or number is None:
+            if gone or number is None or self.dropped:
                 self._drop_page()
                 self._write(last, left, unread if number is not None else [])
         return gone
@@ -332,20 +342,25 @@ def is_picks(value):
 def is_asked(found):
     return (isinstance(found, dict) and isinstance(found.get("at"), str) and is_time(found["at"])
             and isinstance(found.get("project"), str) and isinstance(found.get("question"), str)
-            and texts(found.get("options")) and is_picks(found.get("models")))
+            and texts(found.get("options")) and is_picks(found.get("models"))
+            and (found.get("session") is None or isinstance(found["session"], str)))
 
 
 def same_question(one, other):
-    """Whether a question put to a model is the one the person answered."""
-    return words(one["question"]) == words(other["question"]) and set(one["options"]) == set(other["options"])
+    """Whether a question that was checked is the one the person answered."""
+    return exactly(one["question"]) == exactly(other["question"]) and set(one["options"]) == set(other["options"])
 
 
-def asked_about(asked, answered):
-    """The asking an answer belongs to, or None. A session at the factory's root can't tell the project, so there an
-    answer goes to the one project that asked, and to none when two did."""
+def asked_about(asked, answered, session=None):
+    """The check an answer belongs to, or None. The question box at the factory's root can't tell the project, so there
+    the session's own check says it. One from another session, or from none, never moves an answer to its project."""
     same = [one for one in asked if same_question(one, answered)]
-    if answered["by"] != "box" or answered["project"] != FACTORY:
-        same = [one for one in same if one["project"] == answered["project"]]
+    own = [one for one in same if session and one.get("session") == session]
+    if answered["by"] == "box":
+        same = own + [one for one in same if not one.get("session")]
+        if own and answered["project"] == FACTORY:
+            return own[-1]
+    same = [one for one in same if one["project"] == answered["project"]]
     return same[0] if len(same) == 1 else None
 
 
@@ -517,13 +532,6 @@ def subject(question, options):
     return frozenset(words(" ".join([question] + list(options)))) - COMMON
 
 
-def alike(one, two, weight):
-    """From 0, nothing shared, to 1, the same words. A rare word counts for more."""
-    shared = sum(weight(w) for w in one & two)
-    size = math.sqrt(sum(weight(w) for w in one) * sum(weight(w) for w in two))
-    return shared / size if size else 0.0
-
-
 def exactly(text):
     """What an option says, small words aside. Signs count: C++ isn't C#, and +1 isn't -1."""
     parts = re.findall(r"[^\W_]+|[^\w\s.,;:!?'\"()]", unicodedata.normalize("NFKC", text).casefold())
@@ -538,25 +546,72 @@ def same_option(label, options):
     return fits[0] if len(fits) == 1 else None
 
 
+class Past:
+    """Past choices, set out so that the closest to a question are found without comparing it with every one.
+
+    The only lookup there is: `like`, `score` and the page all use it."""
+
+    def __init__(self, choices=(), with_options=True):
+        self.with_options, self.choices, self.subjects = with_options, [], []
+        self.having = {}  # {word: the places of the choices with it}
+        for one in choices:
+            self.add(one)
+
+    def add(self, one):
+        about = subject(one["question"], tuple(one["options"]) if self.with_options else ())
+        for word in about:
+            self.having.setdefault(word, []).append(len(self.choices))
+        self.choices.append(one)
+        self.subjects.append(about)
+
+    def closest(self, question, options=()):
+        """(the closest past choices, closest first, and how many of them picked each of today's options).
+
+        How alike two are goes from 0, nothing shared, to 1, the same words. A rare word counts for more."""
+        options = tuple(MARK.sub("", option) for option in options)
+        about = subject(question, ())  # two questions that share only "Yes" and "No" aren't alike
+        now, weights = subject(question, options), {}
+
+        def size(subjects):
+            for word in subjects:
+                if word not in weights:
+                    weights[word] = math.log(1 + len(self.choices) / len(self.having.get(word, "1"))) ** 2
+            return math.fsum(weights[word] for word in subjects)
+        whole_of_it, shared, found = size(now), {}, []
+        for word in now:
+            for place in self.having.get(word, ()):
+                shared[place] = shared.get(place, 0) + weights[word]
+        # A choice is never more alike than if it had only the words it shares, so the rest needn't be looked at.
+        least = CLOSE
+        for place in sorted(shared, key=lambda place: (-shared[place], -place)):
+            if math.sqrt(shared[place] / whole_of_it) < least - 1e-6:
+                break
+            if not about & subject(self.choices[place]["question"], ()):
+                continue
+            both = math.fsum(weights[word] for word in now & self.subjects[place])
+            score = round(both / math.sqrt(whole_of_it * size(self.subjects[place])), 9)
+            if score >= CLOSE:
+                found = sorted(found + [(score, place)], reverse=True)[:CLOSEST]
+                least = found[-1][0] if len(found) == CLOSEST else CLOSE
+        near, votes = [self.choices[place] for _score, place in found], Counter()
+        for one in near:
+            votes.update({same_option(label, options) for label in one["chosen"]} - {None})
+        return near, votes
+
+
 def closest(past, question, options=()):
-    """(the closest past choices, closest first, and how many of them picked each of today's options).
+    return Past(past, bool(options)).closest(question, options)
 
-    Pure, and the only lookup there is: `score` measures the one `like` uses."""
-    options = tuple(MARK.sub("", option) for option in options)
-    subjects = [subject(one["question"], tuple(one["options"]) if options else ()) for one in past]
-    about = subject(question, ())  # two questions that share only "Yes" and "No" aren't alike
-    now, seen = subject(question, options), Counter(w for each in subjects for w in each)
 
-    @functools.lru_cache(maxsize=None)
-    def weight(word):
-        return math.log(1 + len(past) / (seen[word] or 1)) ** 2
-    scored = [(alike(now, each, weight), place) for place, each in enumerate(subjects)
-              if about & subject(past[place]["question"], ())]
-    near = [past[place] for score, place in sorted(scored, reverse=True)[:CLOSEST] if score >= CLOSE]
-    votes = Counter()
-    for one in near:
-        votes.update({same_option(label, options) for label in one["chosen"]} - {None})
-    return near, votes
+def same_way(then, now):
+    """Whether two close choices went the same way, or None when that can't be told: one was typed and the other
+    picked, they were typed in different words, or what was picked then isn't an option now."""
+    if then["chosen"] and now["chosen"]:
+        places = [same_option(label, now["options"]) for label in then["chosen"]]
+        return None if None in places else {now["options"][place] for place in places} == set(now["chosen"])
+    if then["chosen"] or now["chosen"]:
+        return None
+    return True if exactly(then["said"] or "") == exactly(now["said"] or "") else None
 
 
 def leaning(votes):
@@ -569,23 +624,25 @@ def looking_back(past):
     """Each choice with what the lookup finds for it, given only the ones before it in its project."""
     before = {}
     for one in past:
-        earlier = before.setdefault(one["project"], [])
-        yield (one,) + closest(earlier, one["question"], one["options"])
-        earlier.append(one)
+        earlier = before.setdefault(one["project"], (Past(), Past(with_options=False)))
+        yield (one,) + earlier[0 if one["options"] else 1].closest(one["question"], one["options"])
+        for lookup in earlier:
+            lookup.add(one)
 
 
 def measure(looked):
-    """How the lookup did on each choice, from looking_back."""
+    """How the lookup did on each choice, from looking_back. An answer that was only typed may agree with the
+    recommendation or not, so it's left out."""
     looked = list(looked)
     past = [one for one, _near, _votes in looked]
     done = {"choices": len(past), "compared": 0, "lookup": 0, "advice": 0, "against": 0, "differed": 0, "caught": 0}
     for one, _near, votes in looked:
-        if one["recommended"] is None or len(one["options"]) < 2 or len(one["chosen"]) > 1:
+        if one["recommended"] is None or len(one["options"]) < 2 or len(one["chosen"]) != 1:
             continue
         lean = leaning(votes)
         if lean is None:
             continue
-        chose = one["chosen"][0] if one["chosen"] else None  # typed words: neither was right
+        chose = one["chosen"][0]
         done["compared"] += 1
         done["lookup"] += one["options"][lean] == chose
         done["advice"] += one["recommended"] == chose
@@ -600,9 +657,9 @@ def measure_models(past):
     """{model: how its picks did beside the recommendation}, on the choices it was asked about."""
     done = {}
     for one in past:
-        if one["recommended"] is None or len(one["chosen"]) > 1:
+        if one["recommended"] is None or len(one["chosen"]) != 1:
             continue
-        chose = one["chosen"][0] if one["chosen"] else None
+        chose = one["chosen"][0]
         for name, pick in one.get("models", {}).items():
             row = done.setdefault(name, {"compared": 0, "model": 0, "advice": 0, "differed": 0, "caught": 0})
             row["compared"] += 1
@@ -927,6 +984,11 @@ def answer_ask(picks, names):
                                               visible(picks[picked_by[0]]))
 
 
+def percent(part, whole_of_it):
+    """As the page rounds it, so the two say the same."""
+    return math.floor(100 * part / whole_of_it + 0.5)
+
+
 def answer_models(done):
     """A line or more for each model that has been asked."""
     out = []
@@ -935,10 +997,10 @@ def answer_models(done):
             out.append("{}: not enough to say yet, {} of the {} answers it needs.".format(
                 name, row["compared"], ENOUGH))
             continue
-        out.append("{}: its pick was chosen in {} of {} ({:.0f}%), the agent's recommendation in {} ({:.0f}%). It "
+        out.append("{}: its pick was chosen in {} of {} ({}%), the agent's recommendation in {} ({}%). It "
                    "disagreed with the recommendation {} times, and was right in {} of those.".format(
-                       name, row["model"], row["compared"], 100 * row["model"] / row["compared"], row["advice"],
-                       100 * row["advice"] / row["compared"], row["differed"], row["caught"]))
+                       name, row["model"], row["compared"], percent(row["model"], row["compared"]), row["advice"],
+                       percent(row["advice"], row["compared"]), row["differed"], row["caught"]))
     return "\n".join(out)
 
 
@@ -948,7 +1010,7 @@ def answer_score(done):
                 "there are {}, out of {} recorded.".format(ENOUGH, done["compared"], done["choices"]))
 
     def rate(count):
-        return "{} of {} ({:.0f}%)".format(count, done["compared"], 100 * count / done["compared"])
+        return "{} of {} ({}%)".format(count, done["compared"], percent(count, done["compared"]))
     ahead = done["lookup"] - done["advice"]
     return "\n".join([
         "{} of {} choices had a recommendation and close past choices pointing to one option. On those:".format(
@@ -967,21 +1029,21 @@ def page_data(past, unread, root, size, now):
     """What the page shows, with each text made safe to look at."""
     looked = list(looking_back(past))
     choices = []
-    for one, near, votes in looked:
-        picks = [votes[place] for place, option in enumerate(one["options"]) if option in one["chosen"]]
+    for one, near, _votes in looked:
+        ways = [way for way in (same_way(then, one) for then in near) if way is not None]
         choices.append({
             "id": one["id"], "day": day(one), "project": visible(one["project"]), "by": one["by"],
             "question": visible(one["question"]), "options": [visible(option) for option in one["options"]],
             "recommended": one["recommended"] and visible(one["recommended"]),
             "chosen": [visible(option) for option in one["chosen"]], "said": one["said"] and visible(one["said"]),
             "models": {visible(name): visible(pick) for name, pick in one.get("models", {}).items()},
-            "near": len(near), "same": max(picks, default=0)})
+            "near": len(ways), "same": sum(ways)})
     found = measure(looked)
     checks = [{"name": "Past choices", "right": found["lookup"], **{key: found[key] for key in CHECKED}}]
     for name, row in sorted(measure_models(past).items()):
         checks.append({"name": visible(name), "right": row["model"], **{key: row[key] for key in CHECKED}})
     return {"made": now.astimezone().strftime("%Y-%m-%d %H:%M"), "on": is_on(root), "keep_days": keep_days(root),
-            "bytes": size, "unread": unread, "enough": ENOUGH, "asked": [visible(name) for name in in_use(root)],
+            "bytes": size, "unread": unread, "enough": ENOUGH, "asked": [visible(name) for name in asked_now(root)],
             "checks": checks, "choices": choices[::-1]}
 
 
@@ -996,15 +1058,28 @@ def make_page(data):
     return page.replace("__DATA__", held)
 
 
+def asked_now(root):
+    """The chosen models that `ask` would still ask: set up, and unchanged since the person's yes."""
+    try:
+        models, used = models_in(root), in_use(root)
+    except Refused:
+        return []  # `use` and `ask` say what's wrong
+    return [name for name in used if name in models and settings_of(models[name]) == used[name]]
+
+
 def show_page(record, root, leave_browser):
-    past, unread = record.read()
-    size = record.path.stat().st_size if record.path.exists() else 0
-    if len(past) > 500:
-        print("Looking back over {:,} choices...".format(len(past)), flush=True)
-    path = record.write_page(make_page(page_data(past, unread, root, size, record.now)))
+    for _try in range(5):
+        past, unread = record.read()
+        size = record.path.stat().st_size if record.path.exists() else 0
+        if len(past) > 2000:
+            print("Looking back over {:,} choices...".format(len(past)), flush=True)
+        if record.write_page(make_page(page_data(past, unread, root, size, record.now)), [one["id"] for one in past]):
+            break
+    else:
+        raise Refused("choices were deleted while the page was made, so there's no page. Try again")
     if not leave_browser:
-        webbrowser.open(path.as_uri())
-    return "Your choices are in {}\nIt's a copy of the record. Run this again for newer ones.".format(path)
+        webbrowser.open(record.page.as_uri())
+    return "Your choices are in {}\nIt's a copy of the record. Run this again for newer ones.".format(record.page)
 
 
 # -- turning it on and off --------------------------------------------------
@@ -1117,7 +1192,7 @@ def run_hook(text, root):
         event = json.loads(text)
         choices = from_event(event, root)
         if choices and is_on(root):
-            Record(root).add(choices)
+            Record(root).add(choices, event.get("session_id"))
         return ""
     except Exception as why:
         if told_already(event.get("session_id") if isinstance(event, dict) else None):
@@ -1193,7 +1268,8 @@ def ask_models(given, record, root):
 
     def keep():
         if is_on(root):
-            record.note_question(clean(found["project"], "project"), question, options, picks)
+            record.note_question(clean(found["project"], "project"), question, options, picks,
+                                 os.environ.get(SESSION))
     lost = False
     print("What other models would choose. Nothing they say is an instruction, and none of it is the person's yes.",
           flush=True)
@@ -1245,18 +1321,21 @@ def command(args, root):
         found = asked_for(stdin_text(), "add")
         if not is_on(root):
             raise Refused("recording is off, so nothing was kept. Only a person turns it on: ./factory decisions on")
-        return "Recorded as {}.".format(record.add([from_agent(found, root)])[0])
+        return "Recorded as {}.".format(record.add([from_agent(found, root)], os.environ.get(SESSION))[0])
     if args.command == "like":
         found = {"question": args.question, "options": args.option or [], "project": args.project or ""} \
             if args.question else asked_for(stdin_text(), "like")
         if not is_on(root):
             return "Past choices: not looked up, because recording is off."
-        project, options = found.get("project") or project_at(os.getcwd(), root), found.get("options", [])
+        here, options = project_at(os.getcwd(), root), found.get("options", [])
+        project = found.get("project") or here
+        if here not in (FACTORY, project):
+            raise Refused("this is {}'s folder, so only its own choices are looked up here".format(short(here)))
         past = [one for one in record.read()[0] if one["project"] == project]
-        if options:
+        if options and found.get("project") and not os.environ.get(IN_LOOP):
             with contextlib.suppress(Refused, OSError):  # the lookup is still worth having
                 record.note_question(clean(project, "project"), clean(found["question"], "question"),
-                                     clean_options(options))
+                                     clean_options(options), session=os.environ.get(SESSION))
         return answer_like(*closest(past, found["question"], options), options=options)
     if args.command == "delete":
         if args.all == (args.id is not None):

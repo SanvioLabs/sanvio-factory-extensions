@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -64,6 +65,7 @@ class Case(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         os.environ.pop(decisions.IN_LOOP, None)
+        os.environ[decisions.SESSION] = "s1"  # the one event() gives
         self.record = decisions.Record(self.root, NOW)
 
     def one(self, *args, **kwargs):
@@ -568,6 +570,59 @@ class Looking(Case):
         shown = self.like("Merge now or wait?", "--option", "Wait", "--option", "Merge now", "--project", "shop")
         self.assertIn('1 of the 1 closest chose "Wait"', shown)
 
+    def test_like_moves_no_answer_from_another_session_or_from_the_loop(self):
+        check = ("Merge now or wait?", "--option", "Wait", "--option", "Merge now", "--project", "shop")
+
+        def answer(session):
+            answered = event({"Merge now or wait?": "Wait"}, cwd=str(self.root), session_id=session)
+            decisions.run_hook(json.dumps(answered), self.root)
+            return decisions.Record(self.root).read()[0][-1]["project"]
+        self.like(*check)
+        self.assertEqual(answer("s2"), "factory")
+        self.like(*check[:-1] + ("site",))  # the newest check in the session is the one that counts
+        self.assertEqual(answer("s1"), "site")
+        self.assertEqual(answer("s1"), "factory")
+        self.like(*check[:-2])  # it named no project, so there's nothing to note
+        self.assertEqual(answer("s1"), "factory")
+        self.like(*check)
+        self.like(*check[:-2])
+        with mock.patch.dict(os.environ, {decisions.SESSION: "s2"}):
+            self.like(*check[:-1] + ("site",))
+        self.assertEqual([answer("s1"), answer("s2")], ["shop", "site"])
+        os.environ[decisions.IN_LOOP] = "1"
+        self.like(*check)
+        os.environ.pop(decisions.IN_LOOP)
+        self.assertEqual(answer("s1"), "factory")
+
+    def test_like_in_a_projects_folder_reads_only_that_project(self):
+        self.record.add([past("Merge now?", ["Yes", "No"], "Yes", project="blog")])
+        with mock.patch.object(decisions.os, "getcwd", lambda: str(self.root / "projects" / "shop")):
+            self.assertIn("only its own", self.run_it("like", "Merge now?", "--project", "blog")[2])
+            self.assertIn("none close", self.like("Merge now?", "--project", "shop"))
+
+    def test_like_finds_the_same_ones_however_it_looks(self):
+        """The quick way is checked against comparing the question with every choice."""
+        pick = random.Random(3)
+        for _again in range(20):
+            some = ["thing{}".format(pick.randrange(40)) for _word in range(300)]
+            choices = [past("Merge {} and {} with {}?".format(*some[n:n + 3]), ["Yes", some[n + 3]], "Yes")
+                       for n in range(0, 296, 4)]
+            self.same_as_the_slow_way(choices, ("Merge {} and {}?".format(*some[:2]), (some[9], some[14])))
+
+    def same_as_the_slow_way(self, choices, now):
+        lookup, seen = decisions.Past(choices), decisions.Counter()
+        for one in lookup.subjects:
+            seen.update(one)
+        about = decisions.subject(*now)
+
+        def alike(other):
+            size = [sum(decisions.math.log(1 + len(choices) / (seen[w] or 1)) ** 2 for w in some)
+                    for some in (about & other, about, other)]
+            return round(size[0] / decisions.math.sqrt(size[1] * size[2]), 9)
+        scores = sorted(((alike(one), place) for place, one in enumerate(lookup.subjects)), reverse=True)[:5]
+        found = lookup.closest(*now)[0]
+        self.assertEqual([id(one) for one in found], [id(choices[place]) for score, place in scores if score >= 0.2])
+
     def test_like_looks_nothing_up_while_recording_is_off(self):
         self.record.add([past("Merge now?", ["Yes", "No"], "Yes")])
         self.assertIn("recording is off", self.like("Merge now?", on=False))
@@ -594,11 +649,13 @@ class Scoring(Case):
         self.assertEqual(self.measure(two)["compared"], 1)
         self.assertEqual(self.measure(two)["lookup"], 0)
 
-    def test_score_counts_typed_words_against_both(self):
+    def test_score_leaves_out_an_answer_only_typed(self):
+        """"Yes, but run the tests first" may go with the recommendation, and nothing here can tell."""
         two = [past("Merge pull request 1 now?", ["Yes", "No"], "Yes", "Yes"),
                past("Merge pull request 2 now?", ["Yes", "No"], None, "Yes", said="ask me later")]
         done = self.measure(two)
-        self.assertEqual((done["compared"], done["lookup"], done["advice"]), (1, 0, 0))
+        self.assertEqual((done["compared"], done["advice"], done["against"]), (0, 0, 0))
+        self.assertEqual(decisions.measure_models([dict(two[1], models={"astra": "Yes"})]), {})
 
     def test_score_leaves_out_several_picks(self):
         two = [past("Merge pull request 1 now?", ["Yes", "No"], "Yes", "Yes"),
@@ -870,15 +927,14 @@ class Models(Case):
         self.ask(project="blog")
         shop, blog, root = (past("Merge now or wait?", ["Merge now", "Wait"], "Wait", project=name)
                             for name in ("shop", "blog", "factory"))
-        self.assertIsNone(decisions.asked_about(self.opened(), root))
-        self.assertIsNone(decisions.asked_about(self.opened() + [dict(self.opened()[0], project="factory")], root))
-        self.assertEqual(decisions.asked_about(self.opened(), blog)["project"], "blog")
-        record = decisions.Record(self.root)
-        record.add([shop])
-        self.assertEqual([one["project"] for one in self.opened()], ["blog"])
-        self.assertIsNone(decisions.asked_about(self.opened(), dict(root, by="agent")))
-        self.assertIsNone(decisions.asked_about(self.opened(), dict(root, options=["Merge now", "Close it"])))
-        self.assertEqual(decisions.asked_about(self.opened(), root)["project"], "blog")
+        self.assertEqual([one["project"] for one in self.opened()], ["blog"])  # the session's newest check of it
+        self.assertEqual(decisions.asked_about(self.opened(), root, "s1")["project"], "blog")
+        self.assertEqual(decisions.asked_about(self.opened(), blog, "s1")["project"], "blog")
+        for answered, session in ((root, "s2"), (root, None), (blog, "s2"), (shop, "s1"),
+                                  (dict(root, by="agent"), "s1"),
+                                  (dict(root, options=["Merge now", "Close it"]), "s1"),
+                                  (dict(root, question="Merge now, or wait?!"), "s2")):
+            self.assertIsNone(decisions.asked_about(self.opened(), answered, session), (answered, session))
         with mock.patch.object(decisions, "run_program", lambda *args: "no pick this time"):
             self.ask(project="blog")
         self.assertEqual([one["models"] for one in self.opened()], [{}])
@@ -889,6 +945,14 @@ class Models(Case):
         asked = {name: self.ASKED[name] for name in ("question", "options", "project")}
         self.run_it("like", stdin=json.dumps(asked))
         self.assertEqual([one["models"] for one in self.opened()], [{"astra": "Merge now"}])
+        later = decisions.Record(self.root, datetime.now(timezone.utc) + timedelta(days=6))
+        later.note_question("shop", "Merge now or wait?", ["Merge now", "Wait"], session="s1")
+        self.assertEqual([one["at"][:10] for one in self.opened()], [datetime.now(timezone.utc).strftime("%Y-%m-%d")])
+
+    def test_models_picks_arent_given_to_a_question_that_differs_by_a_sign(self):
+        one = past("Upgrade the C++ code?", ["Yes", "No"], "Yes")
+        for question, same in (("Upgrade the C# code?", False), ("Upgrade the C++ code", True)):
+            self.assertIs(decisions.same_question(one, dict(one, question=question)), same)
 
     def opened(self):
         """What models picked for questions still open."""
@@ -988,6 +1052,27 @@ class Models(Case):
         self.assertNotIn("asked", self.file.read_text(encoding="utf-8"))
 
 
+PAGE_SUMS = """
+const day = time => new Date(time).toISOString().slice(0, 10);
+const bars = (...asked) => { const {unit, starts} = periods("2025-12-15", "2027-01-20", ...asked);
+  return [unit, starts.length, day(starts[0]), day(starts[starts.length - 1])]; };
+const made = (chosen, recommended, said) => ({chosen, recommended, said});
+const one = {project: "shop", day: "2026-10-05", question: "Red or Blue?", options: ["Red", "Blue"], chosen: ["Blue"],
+  recommended: "Red", said: null, models: {}, by: "box"};
+console.log(JSON.stringify({
+  days: bars("2026-10-01", "2026-10-31"), weeks: bars("2026-10-01", "2026-11-01"), months: bars("", ""),
+  outside: bars("2026-12-01", "2026-01-01"), clock: bars("2026-03-05", "2026-04-08"),
+  against: [made(["Red"], "Red"), made(["Blue"], "Red"), made([], "Red", "Red, but later"),
+    made(["Blue", "Red"], "Red"), made(["Red"], null)].map(against),
+  kinds: [[0, 0], [2, 0], [3, 1], [4, 2], [5, 4], [1, 1]]
+    .map(([near, same]) => KINDS.findIndex(([, is]) => is({near, same}))),
+  fits: [{}, {from: "2026-10-05", to: "2026-10-05"}, {word: "blue"}, {from: "2026-10-06"}, {to: "2026-10-04"},
+    {project: "shop"}, {project: "blog"}, {kind: "against"}, {kind: "said"}, {word: "red or", kind: "against"}]
+    .map(asked => fits(one, asked)),
+  size: [size(1), size(2048), size(1572864)]}));
+"""
+
+
 class ThePage(Case):
     HOSTILE = '</script><script>alert(1)</script> & "it" <!-- \u2028'
 
@@ -1016,6 +1101,71 @@ class ThePage(Case):
         self.page("--no-open")
         self.browser.assert_not_called()
 
+    def test_page_says_the_same_way_only_when_it_can_tell(self):
+        def answer(chosen, options=("Postgres", "SQLite", "Neither"), said=None):
+            return dict(past("Which database for the shop?", options, None, said=said), chosen=chosen)
+        for then, now, same in (
+                (answer(["Postgres"]), answer(["Postgres"]), True), (answer(["Postgres"]), answer(["SQLite"]), False),
+                (answer(["Postgres"]), answer(["Postgres", "SQLite"]), False),
+                (answer(["SQLite", "Postgres"]), answer(["Postgres", "SQLite"]), True),
+                (answer(["Postgres"]), answer(["Postgres 16"], ("Postgres 16", "SQLite")), None),
+                (answer([], said="green"), answer([], said="Green."), True),
+                (answer([], said="green"), answer([], said="blue"), None),
+                (answer(["Postgres"]), answer([], said="Postgres, but later"), None),
+                (answer([], said="Postgres, but later"), answer(["Postgres"]), None)):
+            self.assertIs(decisions.same_way(then, now), same,
+                          (then["chosen"], then["said"], now["chosen"], now["said"]))
+
+    def test_page_isnt_left_with_a_choice_deleted_while_it_was_made(self):
+        self.record.add([past("Merge {} now?".format(n), ["Yes", "No"], "Yes") for n in ("this", "that")])
+        make, made = decisions.make_page, []
+
+        def slowly(data):
+            made.append(len(data["choices"]))
+            if len(made) == 1:
+                self.assertEqual(decisions.Record(self.root).delete(1), 1)
+            return make(data)
+        with mock.patch.object(decisions, "make_page", slowly):
+            self.page()
+        self.assertEqual((made, [one["id"] for one in self.held()[1]["choices"]]), ([2, 1], [2]))
+
+    def test_page_names_only_the_models_that_would_be_asked(self):
+        how = {"astra": {"command": "astra"}, "ergo": {"command": "ergo"}}
+        for models, asked in ((how, ["astra", "ergo"]), ({"astra": how["astra"], "ergo": {"command": "x"}}, ["astra"]),
+                              ({}, [])):
+            (self.root / "loop.json").write_text(json.dumps({"decisions": {"models": models}}), encoding="utf-8")
+            if models is how:
+                self.run_it("use", "astra", "ergo", yes="yes")
+            self.page()
+            self.assertEqual(self.held()[1]["asked"], asked)
+
+    def test_page_and_score_round_the_same_way(self):
+        self.assertEqual([decisions.percent(*one) for one in ((25, 40), (1, 3), (2, 3), (20, 20), (0, 20))],
+                         [63, 33, 67, 100, 0])
+
+    @unittest.skipUnless(shutil.which("node"), "node isn't here")
+    def test_page_works_its_sums_out_right(self):
+        """The part of the page's script that touches no page, run by node, and the rest at least read by it."""
+        self.page()
+        scripts = re.findall(r"<script nonce[^>]*>(.*?)</script>", self.held()[0], re.S)
+        self.assertEqual(len(scripts), 2)
+        run = self.root / "run.js"
+        run.write_text(scripts[1], encoding="utf-8")
+        done = subprocess.run(["node", "--check", str(run)], capture_output=True, timeout=30)
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        run.write_text(scripts[0] + PAGE_SUMS, encoding="utf-8")
+        for zone in ("America/Los_Angeles", "Pacific/Auckland"):
+            done = subprocess.run(["node", str(run)], capture_output=True, timeout=30, env=dict(os.environ, TZ=zone))
+            self.assertEqual((done.returncode, done.stderr), (0, b""), done.stderr.decode("utf-8", "replace"))
+            self.assertEqual(json.loads(done.stdout.decode("utf-8")), {
+                "days": ["day", 31, "2026-10-01", "2026-10-31"], "weeks": ["week", 5, "2026-09-28", "2026-10-26"],
+                "months": ["month", 14, "2025-12-01", "2027-01-01"],
+                "outside": ["month", 14, "2025-12-01", "2027-01-01"],
+                "clock": ["week", 6, "2026-03-02", "2026-04-06"],
+                "against": [False, True, False, False, False], "kinds": [0, 1, 2, 3, 3, 4],
+                "fits": [True, True, True, False, False, True, False, True, False, True],
+                "size": ["1 byte", "2 KB", "1.5 MB"]})
+
     def test_page_has_the_same_figures_as_score(self):
         self.record.add([dict(one, models={"astra": one["options"][0]}) for one in forty()])
         self.page()
@@ -1034,7 +1184,7 @@ class ThePage(Case):
         self.page()
         text, data = self.held()
         self.assertEqual(data["choices"][0]["said"], decisions.visible(self.HOSTILE))
-        self.assertEqual(text.count("<script"), 2)
+        self.assertEqual(text.count("<script"), 3)
         self.assertNotIn("alert(1)<", text)
 
     def test_page_loads_and_sends_nothing(self):
@@ -1054,6 +1204,16 @@ class ThePage(Case):
     def test_page_is_for_its_owner_only(self):
         self.page()
         self.assertEqual(stat.S_IMODE((self.root / ".loop" / "decisions.html").stat().st_mode), 0o600)
+
+    def test_reading_the_record_drops_what_is_past_its_days_and_what_a_cut_off_write_left(self):
+        page = self.root / ".loop" / "decisions.html"
+        self.record.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")])
+        self.page()
+        left = self.root / ".loop" / "decisions-x.tmp"
+        left.write_text("half a page", encoding="utf-8")
+        self.assertEqual(decisions.Record(self.root, NOW + timedelta(days=400)).read(), ([], 0))
+        self.assertEqual((left.exists(), page.exists()), (False, False))
+        self.assertNotIn("Merge now", self.file.read_text(encoding="utf-8"))
 
     def test_page_goes_when_a_choice_in_it_does(self):
         page = self.root / ".loop" / "decisions.html"
