@@ -37,6 +37,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections import Counter
@@ -74,8 +75,15 @@ class Refused(Exception):
 
 # -- what's taken out before a line is written ------------------------------
 
+def named(names, plain_number=""):
+    """The pattern for one of names and its value. After an =, any value. After a colon, a quoted one or one with a
+    digit: "Token: cookie" is ordinary text."""
+    return (r"(?:" + names + r""")[\w-]{0,20}["']?(?:\s{0,20}=\s{0,20}(?:"[^"]*"|'[^']*'|""" + plain_number
+            + r"""[^\s"'&]+)|\s{0,20}:\s{0,20}(?:"[^"\n]{1,1000}"|'[^'\n]{1,1000}'|""" + plain_number
+            + r"""(?=[^\s"'&]{0,200}\d)[^\s"'&]{6,}))""")
+
+
 # Each run is bounded, so a long text made to be slow can't hold up an answer.
-VALUE = r"""(?!\d{1,9}(?![^\s"'&,;]))"""  # not a plain number: "tokens: 200000" is no secret
 SECRETS = [re.compile(pattern, flags) for pattern, flags in (
     (r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----.*?"
      r"(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S),
@@ -85,7 +93,7 @@ SECRETS = [re.compile(pattern, flags) for pattern, flags in (
     (r"\bAIza[\w-]{30,}|\bnpm_\w{30,}|\bhf_\w{20,}", 0),
     (r"(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?", 0),
     (r"hooks\.slack\.com/services/\S+", re.I),
-    (r"(?<=://)(?:[^\s/@:]{0,200}:\S{1,200}|[^\s/@]{8,200})(?=@)", 0),  # a password in a link, or a token as its user
+    (r"(?<=://)(?:[^\s/@:]{0,200}:\S{1,1000}|[^\s/@]{8,1000})(?=@)", 0),  # a password in a link, or a token as its user
     (r"\b(?:bearer|basic)\s{1,20}(?=[\w.~+/-]{0,200}[\d=])[\w.~+/=-]{12,}", re.I),
     (r"""\bauthorization["']?\s{0,20}:\s{0,20}\w{1,30}\s{1,20}(?=\S{0,200}\d)\S{6,}""", re.I),
     (r"\b(?:set-)?cookie:[^\n=]{1,200}=[^\n]*", re.I),
@@ -93,12 +101,10 @@ SECRETS = [re.compile(pattern, flags) for pattern, flags in (
     (r"\bmysql\w{0,10}\b[^\n]{0,200}?\s-p\S+", 0),
     (r"--(?:pass\w{0,10}|token|secret|api-?key)\s{1,20}(?=\S{0,200}\d)\S{4,}", re.I),
     (r"\b(?:password|passphrase|token|secret|key) is\s{1,20}(?=\S{0,200}\d)\S{6,}", re.I),
-    # A name and its value. After an =, any value. After a colon, a quoted one or one with a digit: "Token: cookie" is
-    # ordinary text.
-    (r"""(?:password|passwd|passphrase|(?<![A-Za-z])pass(?![A-Za-z])|pwd|secret|token|session|credential|signature|"""
-     r"""(?<![A-Za-z])sig(?![A-Za-z])|(?:api|access|account|private)[_-]?key)[\w-]{0,20}["']?"""
-     r"""(?:\s{0,20}=\s{0,20}(?:"[^"]*"|'[^']*'|""" + VALUE + r"""[^\s"'&]+)|"""
-     r"""\s{0,20}:\s{0,20}(?:"[^"\s]+"|'[^'\s]+'|""" + VALUE + r"""(?=[^\s"'&]{0,200}\d)[^\s"'&]{6,}))""", re.I))]
+    (named(r"password|passwd|passphrase|(?<![A-Za-z])pass(?![A-Za-z])|pwd|secret|credential|signature|"
+           r"(?<![A-Za-z])sig(?![A-Za-z])|(?:api|access|account|private)[_-]?key"), re.I),
+    # Tokens are counted too, so a plain number after that word is no secret: "max_tokens=32000".
+    (named(r"token|session", r"""(?!\d{1,9}(?![^\s"'&,;]))"""), re.I))]
 
 
 def clean(text, kind):
@@ -113,8 +119,14 @@ def clean(text, kind):
 def clean_options(labels):
     """The options as they're kept and shown. Two that come out the same are numbered, so a pick still says which."""
     options = [clean(MARK.sub("", label), "option") for label in labels]
-    twice = {one for one, count in Counter(options).items() if count > 1}
-    return ["{} ({})".format(one, options[:i].count(one) + 1) if one in twice else one for i, one in enumerate(options)]
+    counts, out = Counter(options), []
+    for one in options:
+        name, number = one, 0
+        while (counts[one] > 1 and not number) or name in out or (number and name in counts):
+            number += 1
+            name = "{} ({})".format(one, number)
+        out.append(name)
+    return out
 
 
 # -- the record -------------------------------------------------------------
@@ -305,10 +317,9 @@ def asked_about(asked, answered):
     """The asking an answer belongs to, or None. A session at the factory's root can't tell the project, so there an
     answer goes to the one project that asked, and to none when two did."""
     same = [one for one in asked if same_question(one, answered)]
-    here = [one for one in same if one["project"] == answered["project"]]
-    if not here and answered["by"] == "box" and answered["project"] == FACTORY and len(same) == 1:
-        here = same
-    return here[-1] if here else None
+    if answered["by"] != "box" or answered["project"] != FACTORY:
+        same = [one for one in same if one["project"] == answered["project"]]
+    return same[0] if len(same) == 1 else None
 
 
 def is_time(text):
@@ -369,14 +380,16 @@ def choice(question, labels, places, said, project, by, recommended=None):
 
 
 def project_at(folder, root):
-    """The folder under projects/ that folder is in, or the factory itself."""
+    """The folder under projects/ that folder is in, or the factory itself. One of them can be a link to elsewhere."""
     try:
-        parts = Path(folder).resolve().relative_to((root / "projects").resolve()).parts
-    except (OSError, ValueError, TypeError):
+        at = Path(folder).resolve()
+        inside = [at] + list(at.parents)
+        found = [one.name for one in sorted((root / "projects").iterdir()) if one.is_dir() and one.resolve() in inside]
+    except (OSError, ValueError, TypeError, RuntimeError):
         return FACTORY
-    if not parts:
+    if not found:
         return FACTORY
-    return "projects/" + parts[0] if parts[0].casefold() == FACTORY else parts[0]  # that name means the factory itself
+    return "projects/" + found[0] if found[0].casefold() == FACTORY else found[0]  # that name means the factory itself
 
 
 def from_event(event, root):
@@ -460,7 +473,7 @@ def from_agent(found, root):
 COMMON = frozenset("a an and are as at be by do does for from how i in is it its of on or our should so that the them "
                    "then these this to we what when where which who will with you your".split())
 
-SMALL = frozenset("a an the it its this that these those them our your".split())
+SMALL = frozenset("a an the it its this that these those them".split())
 
 
 @functools.lru_cache(maxsize=None)
@@ -481,11 +494,17 @@ def alike(one, two, weight):
     return shared / size if size else 0.0
 
 
+def exactly(text):
+    """What an option says, small words aside. Signs count: C++ isn't C#, and +1 isn't -1."""
+    parts = re.findall(r"[^\W_]+|[^\w\s.,;:!?'\"()]", unicodedata.normalize("NFKC", text).casefold())
+    return [part for part in parts if part not in SMALL]
+
+
 def same_option(label, options):
     """The place of the one option today that says what a past pick did, or None. Every word has to be there in the
     same order, small ones like "the" and "it" aside: "Keep it on" and "Keep it off" differ by one."""
-    said = [[w for w in words(text) if w not in SMALL] for text in [label] + list(options)]
-    fits = [place for place, now in enumerate(said[1:]) if now == said[0]]
+    then = exactly(label)
+    fits = [place for place, now in enumerate(options) if then and exactly(now) == then]
     return fits[0] if len(fits) == 1 else None
 
 
@@ -632,7 +651,8 @@ def to_ask(root, names, project):
 
 
 SHOWN = ({"pick": "A", "why": "one short sentence"}, {"pick": None, "why": "what's missing"})  # the prompt's examples
-RUNNING = set()  # the programs asked and not yet done
+RUNNING, FOLDERS = set(), set()  # the programs asked and not yet done, and the folders they were given
+STARTING = threading.Lock()  # held while one starts, so a stop can't miss it
 
 
 def letter(place):
@@ -641,7 +661,8 @@ def letter(place):
 
 def quoted(text):
     """text on one line in quotes, so nothing in it can look like the end of what's being judged."""
-    return json.dumps(text, ensure_ascii=False)
+    return re.sub("[\x85\u2028\u2029]", lambda c: "\\u{:04x}".format(ord(c.group())),
+                  json.dumps(text, ensure_ascii=False))
 
 
 def prompt_for(question, options, context):
@@ -661,8 +682,10 @@ def replies_in(said):
     """The JSON objects in a reply that have a pick, leaving out one inside another and the examples in the prompt,
     which some tools print back."""
     found, start, tries = [], said.find("{"), 0
-    while start >= 0 and tries < 200:
+    while start >= 0:
         tries += 1
+        if tries > 2000:
+            return []  # past this it isn't an answer, and half of one could mislead
         try:
             one, end = json.JSONDecoder().raw_decode(said, start)
         except (ValueError, RecursionError):
@@ -695,7 +718,9 @@ def pick_in(said, options):
 def end(process):
     """End a program and what it started."""
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], stdout=subprocess.DEVNULL,
+        # By its full path: Windows looks for a bare name in the current folder first.
+        tool = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
+        subprocess.run([tool, "/T", "/F", "/PID", str(process.pid)], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     else:
         with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -706,8 +731,11 @@ def end(process):
 def ended_together():
     """When this is told to stop, end what it started first. Otherwise a model goes on working, and costing."""
     def stop(number, _frame):
+        STARTING.acquire()  # and kept, so none starts from here on
         for process in list(RUNNING):
             end(process)
+        for folder in list(FOLDERS):
+            shutil.rmtree(folder, ignore_errors=True)
         os._exit(128 + number)  # the threads that wait on them would hold an ordinary exit up
     names = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
     before = {number: signal.signal(number, stop) for number in names}
@@ -727,9 +755,11 @@ def run_program(argv, prompt, wait, folder):
     if not found:
         raise Refused("{} isn't installed".format(short(argv[0])))
     apart = {} if os.name == "nt" else {"start_new_session": True}  # so what it started ends with it
-    with subprocess.Popen([found] + argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          cwd=folder, **apart) as process:
+    with STARTING:
+        process = subprocess.Popen([found] + argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, cwd=folder, **apart)
         RUNNING.add(process)
+    with process:
         try:
             out = process.communicate(prompt.encode("utf-8"), timeout=wait)[0]
         except subprocess.TimeoutExpired:
@@ -750,6 +780,7 @@ def ask_one(how, prompt, options):
     wait = how.get("timeout", MODEL_WAIT)
     try:
         with tempfile.TemporaryDirectory(prefix="factory-decisions-") as folder:
+            FOLDERS.add(folder)
             if "command" in how:
                 import loop  # the core's, for how a command line splits on this system
                 return pick_in(run_program(loop.split_command(how["command"]), prompt, wait, folder), options)

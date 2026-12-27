@@ -61,10 +61,12 @@ in `loop.json` later, it isn't asked again until you choose it again.
 
 **Check `projects` before you add a customer's.** The question goes to that
 model's provider, so name only the projects whose owner has agreed to it. If one
-chosen model isn't cleared for a project, none is asked. In a project's own folder,
-that project has to be cleared whatever the agent says. At the factory's root the
-script can only go by the project the agent names, so for a customer's work start
-the session in that project's folder.
+chosen model isn't cleared for a project, none is asked.
+
+The script goes by the project the agent names, and by the folder the command runs
+in: run from inside a project, that project has to be cleared too. An agent can
+still name the wrong one at the factory's root. So where a customer hasn't agreed to
+a model, don't choose that model in the clone you do their work in.
 
 Keep keys out of `loop.json`. Each command uses the sign-in it already has.
 
@@ -150,8 +152,9 @@ nothing sends it anywhere.
 ### Keeping projects apart
 
 `like` shows only the current project's choices. The hook knows the project only
-from the folder a session is in, so a session at the factory's root files its
-choices under the factory, whichever project they were about. **If your projects
+from the folder the agent is in when it asks. That's usually the factory's root, so
+most choices are filed under the factory, whichever project they were about. A
+session started inside `projects/` doesn't have the hook, and records nothing. **If your projects
 belong to different customers, leave this off.** One customer's question could be
 shown while you work on another's.
 
