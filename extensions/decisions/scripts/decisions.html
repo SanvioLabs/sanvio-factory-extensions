@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
-<title>Your choices</title>
+<title>Your decisions</title>
 <!-- Every word from the record goes in as text, never as HTML. The page asks for nothing and sends nothing. -->
 <style nonce="__NONCE__">
 :root{color-scheme:light dark;
@@ -59,7 +59,7 @@ figcaption{font-weight:650}
 .names{display:flex;gap:2px;color:var(--soft);font-size:13px;line-height:1.25;margin-top:4px;min-height:34px}
 .names span{flex:1;text-align:center;overflow-wrap:anywhere}
 .names.few span{white-space:nowrap;overflow:visible}
-.says{color:var(--soft);font-size:14px;min-height:21px}
+.says{color:var(--soft);font-size:14px;margin-top:4px;min-height:41px}
 #list{list-style:none;margin:0;padding:0}
 #list li{border-top:1px solid var(--line)}
 #list li:last-child{border-bottom:1px solid var(--line)}
@@ -88,28 +88,28 @@ footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
 </head>
 <body>
 <header>
-<h1>Your choices</h1>
+<h1>Your decisions</h1>
 <p class="soft" id="state"></p>
 <dl id="totals"></dl>
 </header>
 <main>
 <section aria-labelledby="h-checks">
-<h2 id="h-checks">How good each check is</h2>
-<p class="soft">How often you chose what each one pointed to. Each is measured only on the questions it had an answer for.</p>
-<p class="key soft" id="key" aria-hidden="true"><span><i></i>This check</span><span><i class="line"></i>Your agent's recommendation, on the same questions</span></p>
+<h2 id="h-checks">Which second opinions match what you decide?</h2>
+<p class="soft">Your agent recommends an answer, and each of these gives a second opinion. The bar is how often it matched what you decided. If the bar passes the line, it did better than your agent.</p>
+<p class="key soft" id="key" aria-hidden="true"><span><i></i>The second opinion matched</span><span><i class="line"></i>Your agent matched, on the same questions</span></p>
 <ul id="checks"></ul>
 </section>
 <section aria-labelledby="h-list">
-<h2 id="h-list">Every choice</h2>
+<h2 id="h-list">All decisions</h2>
 <div id="filter">
-<input id="find" type="search" placeholder="Find a word" aria-label="Find a word">
+<input id="find" type="search" placeholder="Search questions and answers" aria-label="Search questions and answers">
 <select id="project" aria-label="Project"><option value="">All projects</option></select>
-<select id="kind" aria-label="Which choices">
-<option value="">All choices</option>
-<option value="against">Against the recommendation</option>
-<option value="said">In your own words</option>
-<option value="models">Other models asked</option>
-<option value="agent">Recorded by the agent</option>
+<select id="kind" aria-label="Which decisions">
+<option value="">All decisions</option>
+<option value="against">I chose differently from my agent</option>
+<option value="said">I typed my own answer</option>
+<option value="models">Other models gave an opinion</option>
+<option value="agent">I answered in chat</option>
 </select>
 <div id="dates">
 <label>From <input id="from" type="date"></label>
@@ -119,12 +119,12 @@ footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
 </div>
 </div>
 <div id="charts" hidden>
-<figure id="when"><figcaption>When you made them</figcaption></figure>
-<figure id="alike"><figcaption>How the close ones before them went</figcaption></figure>
+<figure id="when"><figcaption>Decisions over time</figcaption></figure>
+<figure id="alike"><figcaption>Did you decide the same way before?</figcaption></figure>
 </div>
-<p class="soft" id="dots">The dots are the closest choices you'd made before that one, in the same project. A filled dot is one that went the same way.</p>
+<p class="soft" id="dots">Each dot is a similar earlier decision in the same project, up to 5. A filled dot means you decided the same way that time.</p>
 <ul id="list"></ul>
-<p class="none" id="none" hidden>No choice matches.</p>
+<p class="none" id="none" hidden>No decisions match.</p>
 <nav id="pages" aria-label="Pages" hidden>
 <button id="newer" type="button">Newer</button>
 <label>Page <select id="page"></select> <span id="of"></span></label>
@@ -151,23 +151,25 @@ const size = bytes => bytes < 1024 ? many(bytes, "byte") : bytes < 1048576 ? Mat
 const against = one => one.recommended !== null && !one.chosen.includes(one.recommended);
 const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 
-$("state").textContent = (data.on ? "Recording is on. " : "Recording is off. ") + "As it was on " + data.made + ".";
+$("state").textContent = (data.on ? "New decisions are being saved. " : "Saving is off, so new decisions aren't added. ")
+  + "This page was made on " + new Date(data.made.replace(" ", "T")).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) + ".";
 const total = (name, value, note) => $("totals").append(
   el("div", "", el("dt", "", name), el("dd", "", value, note ? el("small", "", note) : null)));
 const all = data.choices;
 const advised = all.filter(one => one.recommended !== null);
-total("Choices kept", all.length.toLocaleString(), all.length ? "since " + all[all.length - 1].day : "");
-total("Space used", size(data.bytes), "each kept " + many(data.keep_days, "day"));
+const dated = day => new Date(day + "T00:00:00Z").toLocaleDateString(undefined, {timeZone: "UTC", dateStyle: "medium"});
+total("Decisions saved", all.length.toLocaleString(), all.length ? "since " + dated(all[all.length - 1].day) : "");
+total("Storage used", size(data.bytes), "decisions are deleted after " + many(data.keep_days, "day"));
 total("Projects", new Set(all.map(one => one.project)).size.toLocaleString());
-if (advised.length) total("Against the recommendation", advised.filter(against).length.toLocaleString(),
-  "of " + many(advised.length, "choice") + " that had one");
-total("Models asked", data.asked.length ? list(data.asked) : "None");
+if (advised.length) total("You chose differently", advised.filter(against).length.toLocaleString(),
+  "of " + many(advised.length, "time") + " your agent recommended an answer");
+total("Models giving opinions", data.asked.length ? list(data.asked) : "None");
 
 let shown = false;
 for (const check of data.checks) {
-  const row = el("li", "", el("b", "", check.name));
+  const row = el("li", "", el("b", "", check.name === "Past choices" ? "Your past decisions" : check.name));
   if (check.compared < data.enough) {
-    row.append(el("p", "soft", "Not enough to say yet: " + check.compared + " of the " + data.enough + " answers it needs."));
+    row.append(el("p", "soft", "Too early to tell. It needs " + data.enough + " decisions to compare, and has " + check.compared + "."));
   } else {
     shown = true;
     const right = percent(check.right, check.compared), advice = percent(check.advice, check.compared);
@@ -175,9 +177,10 @@ for (const check of data.checks) {
     fill.style.width = right + "%";
     mark.style.left = advice + "%";
     bar.setAttribute("aria-hidden", "true");
-    row.append(bar, el("p", "", el("b", "", right + "%"), " (" + check.right + " of " + check.compared + "). The recommendation: "
-      + advice + "% (" + check.advice + "). They disagreed " + many(check.differed, "time") + ", and this was right in "
-      + check.caught + "."));
+    row.append(bar, el("p", "", "Matched your decision ", el("b", "", right + "%"), " of the time (" + check.right + " of " + check.compared
+      + "). Your agent matched " + advice + "% (" + check.advice + " of " + check.compared + "). " + (check.differed
+      ? "When the two disagreed (" + many(check.differed, "time") + "), you chose this one's answer " + many(check.caught, "time") + "."
+      : "The two never disagreed.")));
   }
   $("checks").append(row);
 }
@@ -185,8 +188,8 @@ $("key").hidden = !shown;
 
 const option = (one, text) => {
   const tags = [];
-  if (one.chosen.includes(text)) tags.push("you chose this");
-  if (one.recommended === text) tags.push("recommended");
+  if (one.chosen.includes(text)) tags.push("your answer");
+  if (one.recommended === text) tags.push("recommended by your agent");
   const by = Object.keys(one.models).filter(name => one.models[name] === text);
   if (by.length) tags.push("picked by " + list(by));
   return el("li", one.chosen.includes(text) ? "you" : "", text, tags.length ? el("span", "tag", "  " + tags.join(", ")) : null);
@@ -197,19 +200,19 @@ const row = one => {
   for (let i = 0; i < one.near; i++) pips.append(el("i", i < one.same ? "yes" : ""));
   pips.setAttribute("aria-hidden", "true");
   const fit = one.near ? el("span", "fit", pips, el("small", "", one.chosen.length
-    ? one.same + " of " + one.near + " went this way" : one.near + " close before it"))
-    : el("span", "fit", el("small", "", "Nothing close before it"));
+    ? one.same + " of " + one.near + " were the same" : one.near + " similar before"))
+    : el("span", "fit", el("small", "", "Nothing similar before"));
   const top = el("summary", "", el("span", "", el("b", "", one.question),
-    el("small", "", one.day + ", " + one.project + ". You chose: "), said.join(", "),
-    against(one) ? el("small", "", " (against the recommendation)") : null), fit);
+    el("small", "", dated(one.day) + ", " + one.project + ". Your answer: "), said.join(", "),
+    against(one) ? el("small", "", " (your agent recommended something else)") : null), fit);
   const more = el("div", "more");
   const made = el("details", "", top, more);
   made.addEventListener("toggle", () => {
     if (!made.open || more.childNodes.length) return;
     more.append(el("ul", "", ...one.options.map(text => option(one, text))));
-    if (one.said) more.append(el("p", "", "In your words: \u201c" + one.said + "\u201d"));
-    if (one.by === "agent") more.append(el("p", "soft", "The agent recorded this from an answer in ordinary text."));
-    more.append(el("p", "soft", "To delete it: ", el("code", "", "./factory decisions delete " + one.id)));
+    if (one.said) more.append(el("p", "", "What you typed: \u201c" + one.said + "\u201d"));
+    if (one.by === "agent") more.append(el("p", "soft", "You answered this in chat, and your agent saved it."));
+    more.append(el("p", "soft", "To delete this decision, run ", el("code", "", "./factory decisions delete " + one.id)));
   });
   return el("li", "", made);
 };
@@ -264,8 +267,8 @@ const start = time => {
 };
 const next = time => unit === "month" ? Date.UTC(new Date(time).getUTCFullYear(), new Date(time).getUTCMonth() + 1, 1)
   : time + (unit === "week" ? 7 : 1) * DAY;
-const saying = (name, ones) => name + ": " + many(ones.length, "choice") + (ones.some(one => one.recommended !== null)
-  ? ", " + ones.filter(against).length.toLocaleString() + " against the recommendation." : ".");
+const saying = (name, ones) => name + ": " + many(ones.length, "decision") + (ones.some(one => one.recommended !== null)
+  ? ". You chose differently from your agent in " + ones.filter(against).length.toLocaleString() + "." : ".");
 const dates = () => [$("from").value, $("to").value];
 const charts = found => {
   $("charts").hidden = !all.length;
@@ -281,16 +284,16 @@ const charts = found => {
   histogram("when", [...periods].map(([time, ones]) => ({count: ones.length,
     name: named(time, unit === "month" ? {month: "short"} : {month: "short", day: "numeric"}),
     says: saying((unit === "week" ? "Week of " : "") + named(time, unit === "month" ? {month: "long", year: "numeric"}
-      : {month: "long", day: "numeric", year: "numeric"}), ones)})), "Each bar is a " + unit + ".");
+      : {month: "long", day: "numeric", year: "numeric"}), ones)})), "Each bar is one " + unit + ".");
   const picked = found.filter(one => one.chosen.length);
-  const kinds = [["No close ones", one => !one.near], ["None the same", one => one.near && !one.same],
-    ["Under half", one => one.same && one.same * 2 < one.near],
-    ["Half or more", one => one.same * 2 >= one.near && one.same && one.same < one.near],
-    ["All the same", one => one.near && one.same === one.near]];
+  const kinds = [["Nothing similar", one => !one.near], ["Never", one => one.near && !one.same],
+    ["Less than half the time", one => one.same && one.same * 2 < one.near],
+    ["Half the time or more", one => one.same * 2 >= one.near && one.same && one.same < one.near],
+    ["Every time", one => one.near && one.same === one.near]];
   histogram("alike", kinds.map(([name, fits]) => {
     const ones = picked.filter(fits);
     return {name, count: ones.length, says: saying(name, ones)};
-  }), found.length > picked.length ? "Leaves out answers only in your own words." : "The further right, the more alike.");
+  }), "Compares similar earlier questions. Typed answers aren't counted.");
 };
 
 const EACH = 25;
@@ -307,7 +310,7 @@ const draw = () => {
   const before = page * EACH, shown = found.slice(before, before + EACH);
   $("list").replaceChildren(...shown.map(row));
   $("count").textContent = last ? (before + 1).toLocaleString() + " to " + (before + shown.length).toLocaleString() + " of "
-    + found.length.toLocaleString() : many(found.length, "choice");
+    + found.length.toLocaleString() : many(found.length, "decision");
   $("pages").hidden = !last;
   if ($("page").length !== last + 1) $("page").replaceChildren(...Array.from({length: last + 1}, (_, at) => new Option(at + 1, at)));
   $("page").value = page;
@@ -320,7 +323,7 @@ const draw = () => {
   drawn = asked;
   $("dots").hidden = !found.length;
   $("none").hidden = found.length > 0;
-  $("none").textContent = reversed ? "The first date is after the second." : all.length ? "No choice matches." : "Nothing is recorded yet.";
+  $("none").textContent = reversed ? "The From date is after the To date." : all.length ? "No decisions match." : "No decisions saved yet.";
 };
 const turn = to => {
   if (to < 0 || to > last || to === page) return;
@@ -338,8 +341,8 @@ if (all.length) for (const name of ["from", "to"]) [$(name).min, $(name).max] = 
 $("newer").addEventListener("click", () => turn(page - 1));
 $("older").addEventListener("click", () => turn(page + 1));
 $("page").addEventListener("change", () => turn(Number($("page").value)));
-$("foot").textContent = "This is a copy of your own record, on this computer only. Nothing here is a yes to anything."
-  + (data.unread ? " " + many(data.unread, "line") + " in the record can't be read by this version." : "");
+$("foot").textContent = "This page is private and stays on this computer. For newer decisions, run ./factory decisions page again."
+  + (data.unread ? " " + many(data.unread, "saved line") + " couldn't be read by this version." : "");
 draw();
 </script>
 </body>

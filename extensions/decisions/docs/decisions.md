@@ -101,13 +101,14 @@ check.
 
 To correct a choice, delete it.
 
-The page shows your choices newest first, 25 to a page. Search them by word, project,
-kind or dates.
-Beside each are up to five dots, the closest choices you'd made before it, and a filled
-dot is one that went the same way. So a row of filled dots is something you decide the
-same way every time. The bars at the top are `score`'s figures. Two histograms show
-when you made your choices, and how alike the close ones before them were. Both follow
-the filters.
+The page lists your decisions newest first, 25 to a page. Search them by word, project,
+kind or dates. Each has up to five dots, one for each similar earlier decision, and a
+filled dot means you decided the same way that time. So a row of filled dots is
+something you decide the same way every time.
+
+At the top, bars show how often each second opinion matched what you decided, beside
+how often your agent did. They're `score`'s figures. Two histograms show your decisions over
+time, and how often you'd decided the same way before. Both follow the search.
 
 The page is one file, `.loop/decisions.html`. It loads nothing, sends nothing and
 changes nothing. It's a copy of your record, so it's as private as the record: only
