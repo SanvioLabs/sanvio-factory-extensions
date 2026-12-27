@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-27 · Ask a question, or get updates
+
+The repo has GitHub Discussions now: *Q&A* for questions and *Announcements* for
+news. README.md, *Support*, says where to ask, and how to hear about each version
+by email or in your own Slack.
+
+**Do:** nothing.
+
 ## 2026-12-26 · voice keeps its page's key to your own account
 
 Opening the browser could show the page's address, with its key, to anyone else
