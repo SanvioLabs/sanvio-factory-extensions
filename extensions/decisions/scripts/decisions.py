@@ -3,6 +3,7 @@
 
     ./factory decisions on              # start recording in this clone, after a yes
     ./factory decisions                 # your last choices
+    ./factory decisions page            # all of them, and how good each check is, as a page in your browser
     ./factory decisions like "Merge now or wait?" --option "Merge now" --option "Wait"
     ./factory decisions add             # record an answer given in ordinary text: JSON on stdin
     ./factory decisions score           # whether the lookup is any use, on your own record
@@ -32,6 +33,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -40,6 +42,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import webbrowser
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -49,6 +52,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SCRIPT = "scripts/decisions.py"
+PAGE = Path(__file__).resolve().parent / "decisions.html"
 TOOL = "AskUserQuestion"  # Claude Code's question box
 VERSION = 1
 KEEP_DAYS = 365
@@ -188,6 +192,8 @@ class Record:
 
     def __init__(self, root, now=None):
         self.root, self.folder, self.path = root, root / ".loop", root / ".loop" / "decisions.jsonl"
+        self.page = self.folder / "decisions.html"  # a copy for the browser, so it goes when something in it does
+        self.dropped = 0  # how many the last read left out as too old
         self.now = now or datetime.now(timezone.utc)
 
     def _read(self):
@@ -200,7 +206,7 @@ class Record:
         except FileNotFoundError:
             return 0, [], []
         oldest = (self.now - timedelta(days=keep_days(self.root))).strftime(WHEN)
-        last, kept, unread = 0, [], []
+        last, kept, unread, self.dropped = 0, [], [], 0
         for line in lines:
             if not line.strip():
                 continue
@@ -216,6 +222,8 @@ class Record:
                 last = max(last, found["id"])
                 if found["at"] >= oldest:  # the form sorts by time
                     kept.append(found)
+                else:
+                    self.dropped += 1
             elif not (isinstance(found, dict) and isinstance(found.get("at"), str) and found["at"] < oldest):
                 unread.append(line)
         return last, kept, unread
@@ -231,10 +239,25 @@ class Record:
                     out.write(json.dumps(one, ensure_ascii=False) + "\n")
                 out.writelines(line + "\n" for line in unread)
             os.replace(name, str(self.path))
+            if self.dropped:
+                self._drop_page()
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(name)
             raise
+
+    def _drop_page(self):
+        with contextlib.suppress(FileNotFoundError):
+            self.page.unlink()
+
+    def write_page(self, text):
+        """Write the page beside the record, for its owner only."""
+        with locked(self.folder):
+            handle, name = tempfile.mkstemp(".tmp", "decisions-", str(self.folder))
+            with open(handle, "w", encoding="utf-8", newline="\n") as out:
+                out.write(text)
+            os.replace(name, str(self.page))
+        return self.page
 
     def read(self):
         """(the choices still kept, oldest first, and how many lines this version can't read)."""
@@ -285,6 +308,7 @@ class Record:
             if number is None:
                 self.asked = []
             if gone or number is None:
+                self._drop_page()
                 self._write(last, left, unread if number is not None else [])
         return gone
 
@@ -488,8 +512,9 @@ def words(text):
     return tuple(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in found)
 
 
+@functools.lru_cache(maxsize=None)
 def subject(question, options):
-    return set(words(" ".join([question] + list(options)))) - COMMON
+    return frozenset(words(" ".join([question] + list(options)))) - COMMON
 
 
 def alike(one, two, weight):
@@ -517,11 +542,12 @@ def closest(past, question, options=()):
     """(the closest past choices, closest first, and how many of them picked each of today's options).
 
     Pure, and the only lookup there is: `score` measures the one `like` uses."""
-    options = [MARK.sub("", option) for option in options]
-    subjects = [subject(one["question"], one["options"] if options else ()) for one in past]
+    options = tuple(MARK.sub("", option) for option in options)
+    subjects = [subject(one["question"], tuple(one["options"]) if options else ()) for one in past]
     about = subject(question, ())  # two questions that share only "Yes" and "No" aren't alike
     now, seen = subject(question, options), Counter(w for each in subjects for w in each)
 
+    @functools.lru_cache(maxsize=None)
     def weight(word):
         return math.log(1 + len(past) / (seen[word] or 1)) ** 2
     scored = [(alike(now, each, weight), place) for place, each in enumerate(subjects)
@@ -539,14 +565,24 @@ def leaning(votes):
     return top[0][0] if top and (len(top) == 1 or top[0][1] > top[1][1]) else None
 
 
-def measure(past):
-    """How the lookup did on each choice, given only the ones before it in its project."""
+def looking_back(past):
+    """Each choice with what the lookup finds for it, given only the ones before it in its project."""
+    before = {}
+    for one in past:
+        earlier = before.setdefault(one["project"], [])
+        yield (one,) + closest(earlier, one["question"], one["options"])
+        earlier.append(one)
+
+
+def measure(looked):
+    """How the lookup did on each choice, from looking_back."""
+    looked = list(looked)
+    past = [one for one, _near, _votes in looked]
     done = {"choices": len(past), "compared": 0, "lookup": 0, "advice": 0, "against": 0, "differed": 0, "caught": 0}
-    for place, one in enumerate(past):
+    for one, _near, votes in looked:
         if one["recommended"] is None or len(one["options"]) < 2 or len(one["chosen"]) > 1:
             continue
-        before = [other for other in past[:place] if other["project"] == one["project"]]
-        lean = leaning(closest(before, one["question"], one["options"])[1])
+        lean = leaning(votes)
         if lean is None:
             continue
         chose = one["chosen"][0] if one["chosen"] else None  # typed words: neither was right
@@ -925,6 +961,52 @@ def answer_score(done):
         "Past choices did no better than always taking the recommendation, so they add little so far."])
 
 
+# -- the page ---------------------------------------------------------------
+
+def page_data(past, unread, root, size, now):
+    """What the page shows, with each text made safe to look at."""
+    looked = list(looking_back(past))
+    choices = []
+    for one, near, votes in looked:
+        picks = [votes[place] for place, option in enumerate(one["options"]) if option in one["chosen"]]
+        choices.append({
+            "id": one["id"], "day": day(one), "project": visible(one["project"]), "by": one["by"],
+            "question": visible(one["question"]), "options": [visible(option) for option in one["options"]],
+            "recommended": one["recommended"] and visible(one["recommended"]),
+            "chosen": [visible(option) for option in one["chosen"]], "said": one["said"] and visible(one["said"]),
+            "models": {visible(name): visible(pick) for name, pick in one.get("models", {}).items()},
+            "near": len(near), "same": max(picks, default=0)})
+    found = measure(looked)
+    checks = [{"name": "Past choices", "right": found["lookup"], **{key: found[key] for key in CHECKED}}]
+    for name, row in sorted(measure_models(past).items()):
+        checks.append({"name": visible(name), "right": row["model"], **{key: row[key] for key in CHECKED}})
+    return {"made": now.astimezone().strftime("%Y-%m-%d %H:%M"), "on": is_on(root), "keep_days": keep_days(root),
+            "bytes": size, "unread": unread, "enough": ENOUGH, "asked": [visible(name) for name in in_use(root)],
+            "checks": checks, "choices": choices[::-1]}
+
+
+CHECKED = ("compared", "advice", "differed", "caught")
+
+
+def make_page(data):
+    """The page with its data in it. Nothing in the data can end the script it's in, and the page puts every text in as
+    text."""
+    held = json.dumps(data, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    page = PAGE.read_text(encoding="utf-8").replace("__NONCE__", secrets.token_urlsafe(16))
+    return page.replace("__DATA__", held)
+
+
+def show_page(record, root, leave_browser):
+    past, unread = record.read()
+    size = record.path.stat().st_size if record.path.exists() else 0
+    if len(past) > 500:
+        print("Looking back over {:,} choices...".format(len(past)), flush=True)
+    path = record.write_page(make_page(page_data(past, unread, root, size, record.now)))
+    if not leave_browser:
+        webbrowser.open(path.as_uri())
+    return "Your choices are in {}\nIt's a copy of the record. Run this again for newer ones.".format(path)
+
+
 # -- turning it on and off --------------------------------------------------
 
 def settings_tools():
@@ -1185,9 +1267,11 @@ def command(args, root):
         if not gone and not args.all:
             raise Refused("there's no choice {}".format(args.id))
         return "Deleted {}.".format(gone)
+    if args.command == "page":
+        return show_page(record, root, args.no_open)
     past, unread = record.read()
     if args.command == "score":
-        return "\n".join(filter(None, [answer_score(measure(past)), answer_models(measure_models(past))]))
+        return "\n".join(filter(None, [answer_score(measure(looking_back(past))), answer_models(measure_models(past))]))
     if not past and not unread:
         return "No choices recorded. " + ("Recording is on." if is_on(root) else "Turn it on: ./factory decisions on")
     return listing(past, unread, args.last)
@@ -1210,6 +1294,8 @@ def main(argv=None, root=ROOT):
     use = sub.add_parser("use", help="choose which models are asked, or see them")
     use.add_argument("names", nargs="*", metavar="NAME", help="one or more from loop.json, or none")
     sub.add_parser("score", help="whether the lookup, and each model, is any use")
+    page = sub.add_parser("page", help="see your choices, and how good each check is, in your browser")
+    page.add_argument("--no-open", action="store_true", help="only write the page, and say where it is")
     delete = sub.add_parser("delete", help="delete one choice, or --all")
     delete.add_argument("id", nargs="?", type=int)
     delete.add_argument("--all", action="store_true")

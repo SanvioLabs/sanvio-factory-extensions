@@ -574,11 +574,15 @@ class Looking(Case):
 
 
 class Scoring(Case):
+    @staticmethod
+    def measure(choices):
+        return decisions.measure(decisions.looking_back(choices))
+
     def test_score_gives_known_figures_beside_the_plain_rule(self):
         # For each subject in each project: the first has nothing before it, the second follows a first that went the
         # other way, the third sees a tie, and the last two see what the person now does. "shop" takes the
         # recommendation from the second on, and "site" goes against it.
-        done = decisions.measure(forty())
+        done = self.measure(forty())
         self.assertEqual(done["choices"], 40)
         self.assertEqual(done["compared"], 24)
         self.assertEqual((done["lookup"], done["advice"], done["against"], done["differed"], done["caught"]),
@@ -587,19 +591,19 @@ class Scoring(Case):
     def test_score_looks_only_at_earlier_choices(self):
         two = [past("Merge pull request 1 now?", ["Yes", "No"], "No", "Yes"),
                past("Merge pull request 2 now?", ["Yes", "No"], "Yes", "Yes")]
-        self.assertEqual(decisions.measure(two)["compared"], 1)
-        self.assertEqual(decisions.measure(two)["lookup"], 0)
+        self.assertEqual(self.measure(two)["compared"], 1)
+        self.assertEqual(self.measure(two)["lookup"], 0)
 
     def test_score_counts_typed_words_against_both(self):
         two = [past("Merge pull request 1 now?", ["Yes", "No"], "Yes", "Yes"),
                past("Merge pull request 2 now?", ["Yes", "No"], None, "Yes", said="ask me later")]
-        done = decisions.measure(two)
+        done = self.measure(two)
         self.assertEqual((done["compared"], done["lookup"], done["advice"]), (1, 0, 0))
 
     def test_score_leaves_out_several_picks(self):
         two = [past("Merge pull request 1 now?", ["Yes", "No"], "Yes", "Yes"),
                dict(past("Merge pull request 2 now?", ["Yes", "No"], "Yes", "Yes"), chosen=["Yes", "No"])]
-        self.assertEqual(decisions.measure(two)["compared"], 0)
+        self.assertEqual(self.measure(two)["compared"], 0)
         self.assertEqual(decisions.measure_models([dict(two[1], models={"astra": "Yes"})]), {})
 
     def test_score_says_nothing_from_too_few(self):
@@ -982,6 +986,89 @@ class Models(Case):
         self.ask()
         self.run_it("delete", "--all", yes="yes")
         self.assertNotIn("asked", self.file.read_text(encoding="utf-8"))
+
+
+class ThePage(Case):
+    HOSTILE = '</script><script>alert(1)</script> & "it" <!-- \u2028'
+
+    def page(self, *argv, **kwargs):
+        with mock.patch.object(decisions.webbrowser, "open") as self.browser:
+            code, out, err = self.run_it("page", *argv, **kwargs)
+        self.assertEqual((code, err), (0, ""))
+        return out
+
+    def held(self):
+        """(the page's text, the data in it)"""
+        text = (self.root / ".loop" / "decisions.html").read_text(encoding="utf-8")
+        return text, json.loads(re.search(r'<script type="application/json"[^>]*>(.*?)</script>', text, re.S).group(1))
+
+    def test_page_shows_every_choice_newest_first_and_how_many_close_ones_went_the_same_way(self):
+        self.record.add([past("Merge pull request {} now?".format(n), ["Yes", "No"], chosen, "Yes", "shop")
+                         for n, chosen in enumerate(("Yes", "Yes", "No"))])
+        self.record.add([past("Merge pull request 9 now?", ["Yes", "No"], "Yes", "Yes", "site")])
+        self.page()
+        data = self.held()[1]
+        self.assertEqual([(one["id"], one["near"], one["same"]) for one in data["choices"]],
+                         [(4, 0, 0), (3, 2, 0), (2, 1, 1), (1, 0, 0)])
+        self.assertEqual(data["bytes"], self.file.stat().st_size)
+        self.assertEqual([(one["name"], one["compared"]) for one in data["checks"]], [("Past choices", 2)])
+        self.browser.assert_called_once_with((self.root / ".loop" / "decisions.html").as_uri())
+        self.page("--no-open")
+        self.browser.assert_not_called()
+
+    def test_page_has_the_same_figures_as_score(self):
+        self.record.add([dict(one, models={"astra": one["options"][0]}) for one in forty()])
+        self.page()
+        done, models = self.measured()
+        checks = self.held()[1]["checks"]
+        self.assertEqual([(one["name"], one["right"], one["compared"], one["advice"], one["caught"]) for one in checks],
+                         [("Past choices", done["lookup"], done["compared"], done["advice"], done["caught"]),
+                          ("astra", models["model"], models["compared"], models["advice"], models["caught"])])
+
+    def measured(self):
+        kept = self.record.read()[0]
+        return decisions.measure(decisions.looking_back(kept)), decisions.measure_models(kept)["astra"]
+
+    def test_page_takes_nothing_in_the_record_as_html(self):
+        self.record.add([past(self.HOSTILE, [self.HOSTILE, "No"], None, project="shop", said=self.HOSTILE)])
+        self.page()
+        text, data = self.held()
+        self.assertEqual(data["choices"][0]["said"], decisions.visible(self.HOSTILE))
+        self.assertEqual(text.count("<script"), 2)
+        self.assertNotIn("alert(1)<", text)
+
+    def test_page_loads_and_sends_nothing(self):
+        self.page()
+        text = self.held()[0]
+        self.assertIn("default-src 'none'", text)
+        for word in ("http://", "https://", "innerHTML", "fetch(", "__NONCE__", "__DATA__"):
+            self.assertNotIn(word, text)
+        self.assertEqual(len(set(re.findall("nonce[-=]\"?([\\w-]+)", text))), 1)
+
+    def test_page_works_with_nothing_recorded_and_recording_off(self):
+        self.page(on=False)
+        data = self.held()[1]
+        self.assertEqual((data["on"], data["choices"], data["bytes"]), (False, [], 0))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no owner-only mode")
+    def test_page_is_for_its_owner_only(self):
+        self.page()
+        self.assertEqual(stat.S_IMODE((self.root / ".loop" / "decisions.html").stat().st_mode), 0o600)
+
+    def test_page_goes_when_a_choice_in_it_does(self):
+        page = self.root / ".loop" / "decisions.html"
+        self.record.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")] * 2)
+        for gone in (lambda: self.run_it("delete", "1"), lambda: self.run_it("delete", "--all", yes="yes")):
+            self.page()
+            gone()
+            self.assertFalse(page.exists())
+        self.record.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")])
+        self.page()
+        self.run_it("delete", "99")
+        self.record.add([past("Ship now or wait?", ["Ship now", "Wait"], "Wait")])
+        self.assertTrue(page.exists(), "it went though nothing in it did")
+        decisions.Record(self.root, NOW + timedelta(days=400)).add([past("Ship it?", ["Yes", "No"], "Yes")])
+        self.assertFalse(page.exists())
 
 
 if __name__ == "__main__":

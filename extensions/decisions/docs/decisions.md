@@ -95,10 +95,21 @@ check.
 | `./factory decisions like "Merge now or wait?" --option "Merge now" --option "Wait"` | The five closest past choices at most, and which option they point to |
 | `./factory decisions use astra ergo` | Chooses which models are asked. `use` alone lists them |
 | `./factory decisions score` | Says whether past choices, and each model, are any use, on your own record |
+| `./factory decisions page` | Opens a page with every choice, how much is stored, and how good each check is |
 | `./factory decisions delete 12` | Deletes one choice. `--all` deletes every one, after a yes |
 | `./factory decisions off` | Stops recording. The record stays until you delete it |
 
 To correct a choice, delete it.
+
+The page shows your choices newest first, with a search and filters. Beside each are
+up to five dots, the closest choices you'd made before it, and a filled dot is one that
+went the same way. So a row of filled dots is something you decide the same way every
+time. The bars at the top are `score`'s figures.
+
+The page is one file, `.loop/decisions.html`. It loads nothing, sends nothing and
+changes nothing. It's a copy of your record, so it's as private as the record: only
+your account can read it, and don't pass it on. Run the command again for newer
+choices. It's deleted when you delete a choice, or when an old one is dropped.
 
 ## What the agent runs
 

@@ -4,6 +4,7 @@
   "commands": {"decisions": {"script": "scripts/decisions.py", "help": "Check a recommendation against your past choices and other models"}},
   "files": [
     {"from": "extensions/decisions/scripts/decisions.py", "to": "scripts/decisions.py"},
+    {"from": "extensions/decisions/scripts/decisions.html", "to": "scripts/decisions.html"},
     {"from": "extensions/decisions/docs/decisions.md", "to": "docs/decisions.md"},
     {"from": "extensions/decisions/tests/test_decisions.py", "to": "tests/test_decisions.py"}
   ],
