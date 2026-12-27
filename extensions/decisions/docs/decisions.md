@@ -81,7 +81,7 @@ Put these lines in your factory's `AGENTS.md`:
 > for each that answered: "Past choices: fits, 3 of the 4 closest", "Other models:
 > astra agrees, ergo picks B: the tests haven't run". If they point the other way,
 > say why you still recommend yours, or change it. Then ask the question in the
-> same words. When one you asked in ordinary text is answered, record it with
+> same words, with the same options. When one you asked in ordinary text is answered, record it with
 > `./factory decisions add`, only as it was given.
 
 Nothing makes an agent follow them, so treat those lines as a help and not a
@@ -121,6 +121,9 @@ JSON
 JSON
 ```
 
+Each model gives one pick, so `ask` helps least with a question where you can choose
+several. `score` leaves those out.
+
 `ask --with ergo` asks only that one of the models you chose, this once. `like` and `ask` refuse to be
 told the recommendation, so neither can lean towards it. `add`
 is for a question written as ordinary text, which no hook can see, and for other
@@ -152,9 +155,10 @@ nothing sends it anywhere.
 ### Keeping projects apart
 
 `like` shows only the current project's choices. The hook knows the project only
-from the folder the agent is in when it asks. That's usually the factory's root, so
-most choices are filed under the factory, whichever project they were about. A
-session started inside `projects/` doesn't have the hook, and records nothing. **If your projects
+from the folder the agent is in when it asks, usually the factory's root. So `like`
+and `ask` note the project the agent named, and your answer to the same question,
+with the same options, is filed under it. An answer to a question the agent didn't
+check first is filed under the factory, whichever project it was about. A session started inside `projects/` doesn't have the hook, and records nothing. **If your projects
 belong to different customers, leave this off.** One customer's question could be
 shown while you work on another's.
 

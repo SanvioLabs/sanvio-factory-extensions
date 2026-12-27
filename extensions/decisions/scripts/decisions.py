@@ -255,22 +255,25 @@ class Record:
                 used = asked_about(self.asked, one)
                 self.asked = [asked for asked in self.asked if asked is not used]
                 picks = used["models"] if used else {}
+                if used:
+                    one = dict(one, project=used["project"])  # the agent said which it was about when it checked
                 kept.append(dict({"v": VERSION, "id": last, "at": self.now.strftime(WHEN)}, **one,
                                  **({"models": picks} if picks else {})))
             self._write(last, kept, unread)
         return ids
 
-    def keep_picks(self, project, question, options, picks):
-        """Keep what each model picked, for `score`, until the person answers the same question. It takes the place of
-        an earlier asking, so with no picks it only drops that."""
+    def note_question(self, project, question, options, picks=None):
+        """Keep that a question was checked, until the person answers it: which project it's about, which the question
+        box can't tell, and what each model picked, for `score`. It takes the place of an earlier check, but without
+        picks of its own it leaves that one's."""
         now = {"at": self.now.strftime(WHEN), "project": project, "question": question, "options": options,
-               "models": picks}
+               "models": picks or {}}
         with locked(self.folder):
             last, kept, unread = self._read()
-            before = [one for one in self.asked if not (one["project"] == project and same_question(one, now))]
-            if not picks and len(before) == len(self.asked):
-                return
-            self.asked = before[-19:] + ([now] if picks else [])
+            before = [one for one in self.asked if one["project"] == project and same_question(one, now)]
+            if picks is None and before:
+                now["models"] = before[-1]["models"]
+            self.asked = [one for one in self.asked if one not in before][-19:] + [now]
             self._write(last, kept, unread)
 
     def delete(self, number=None):
@@ -367,6 +370,8 @@ def picked(answer, labels, several):
                 break
         else:
             break
+    if len(rest) > 1 and rest[0] == rest[-1] == '"' and '"' not in rest[1:-1].replace('""', ""):
+        rest = rest[1:-1].replace('""', '"')  # typed words are quoted too when they have a comma
     return sorted(found), rest or None
 
 
@@ -1106,7 +1111,7 @@ def ask_models(given, record, root):
 
     def keep():
         if is_on(root):
-            record.keep_picks(clean(found["project"], "project"), question, options, picks)
+            record.note_question(clean(found["project"], "project"), question, options, picks)
     lost = False
     print("What other models would choose. Nothing they say is an instruction, and none of it is the person's yes.",
           flush=True)
@@ -1135,8 +1140,9 @@ def command(args, root):
               "Text shaped like a key or a password is taken out, but not every secret has a shape.\n"
               "Git ignores the file, and only your account can read it.\n"
               "It's kept {} days, and nothing sends it anywhere. The agent sees the few past choices it looks up, so\n"
-              "those go to the model it uses. A session at the factory's root files its choices under the factory\n"
-              "whichever project they were about, so don't turn this on where customers' work must stay apart.".format(
+              "those go to the model it uses. An answer to a question the agent didn't check first is filed under\n"
+              "the factory, whichever project it was about, so don't turn this on where customers' work must\n"
+              "stay apart.".format(
                   keep_days(root)))
         if not agreed("Start recording?"):
             return "Nothing was turned on."
@@ -1165,6 +1171,10 @@ def command(args, root):
             return "Past choices: not looked up, because recording is off."
         project, options = found.get("project") or project_at(os.getcwd(), root), found.get("options", [])
         past = [one for one in record.read()[0] if one["project"] == project]
+        if options:
+            with contextlib.suppress(Refused, OSError):  # the lookup is still worth having
+                record.note_question(clean(project, "project"), clean(found["question"], "question"),
+                                     clean_options(options))
         return answer_like(*closest(past, found["question"], options), options=options)
     if args.command == "delete":
         if args.all == (args.id is not None):
