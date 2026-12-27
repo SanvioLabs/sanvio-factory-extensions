@@ -101,10 +101,12 @@ check.
 
 To correct a choice, delete it.
 
-The page shows your choices newest first, with a search and filters. Beside each are
-up to five dots, the closest choices you'd made before it, and a filled dot is one that
-went the same way. So a row of filled dots is something you decide the same way every
-time. The bars at the top are `score`'s figures.
+The page shows your choices newest first, 25 to a page, with a search and filters.
+Beside each are up to five dots, the closest choices you'd made before it, and a filled
+dot is one that went the same way. So a row of filled dots is something you decide the
+same way every time. The bars at the top are `score`'s figures. Two histograms show
+when you made your choices, and how alike the close ones before them were. Both follow
+the filters.
 
 The page is one file, `.loop/decisions.html`. It loads nothing, sends nothing and
 changes nothing. It's a copy of your record, so it's as private as the record: only
