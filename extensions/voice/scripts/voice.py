@@ -26,8 +26,10 @@ import hmac
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -425,6 +427,7 @@ class Voice:
 
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "voice", ""
+    timeout = 10  # seconds a request may take to arrive, so one that never does isn't held open
 
     def log_message(self, *args):
         """Nothing: what a person says isn't written down."""
@@ -500,6 +503,17 @@ class Server(ThreadingHTTPServer):
         return "http://127.0.0.1:{}/#{}".format(self.server_address[1], self.key)
 
 
+def open_browser(address):
+    """Open the page through a file only this account can read, and give back its folder. A command line is there for
+    everyone on this machine to see, and the address has the key in it."""
+    folder = Path(tempfile.mkdtemp(prefix="factory-voice-"))
+    page = folder / "open.html"
+    page.write_text('<!doctype html><meta charset="utf-8"><title>Factory voice</title><script>location.replace({});'
+                    '</script>'.format(json.dumps(address)), encoding="utf-8")
+    webbrowser.open(page.as_uri())
+    return folder
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ask", metavar="TEXT", help="answer this as text and exit; it starts nothing")
@@ -529,14 +543,20 @@ def main(argv=None):
         return 1
     print("{} is listening at {}\nKeep that address to yourself: it can start the loop. Ctrl-C ends this; a loop it "
           "started keeps going.".format(cfg["name"], server.address()), flush=True)
-    if not args.no_open:
-        webbrowser.open(server.address())
+    folder = None
     try:
+        if not args.no_open:
+            folder = open_browser(server.address())
+            tidy = threading.Timer(60, shutil.rmtree, (folder,), {"ignore_errors": True})  # long after it's been read
+            tidy.daemon = True
+            tidy.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     return 0
 
 

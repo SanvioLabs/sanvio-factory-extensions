@@ -11,6 +11,15 @@ say whether its next recommendation fits your past choices. It needs a factory o
 **Do:** nothing, unless you want it: `./factory add decisions`, then
 `./factory decisions on`.
 
+## 2026-12-26 · voice keeps its page's key to your own account
+
+Opening the browser could show the page's address, with its key, to anyone else
+signed in to the same computer for a moment. The browser now opens a private file
+that leads there, deleted within about a minute. A request that never finishes is
+also let go after 10 seconds.
+
+**Do:** run `./factory update voice`.
+
 ## 2026-12-26 · voice and projects no longer mistake a dead loop for a running one
 
 After a power cut they could say a loop was running when it wasn't, because another
