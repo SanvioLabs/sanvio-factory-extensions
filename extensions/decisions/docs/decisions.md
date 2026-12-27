@@ -47,19 +47,24 @@ Then choose which are asked:
 ./factory decisions use none
 ```
 
-`use` asks for a yes, because each question then costs what that model does. The
-choice is this clone's own, so everyone who uses the factory makes theirs.
+`use` shows each model's command and projects, and asks for a yes at a terminal,
+because each question then costs what that model does. The choice is this clone's
+own, so everyone who uses the factory makes theirs. If a model's settings change
+in `loop.json` later, it isn't asked again until you choose it again.
 
 | Setting | Means |
 |---|---|
-| `command` | A command that takes the prompt on stdin and prints its reply. It runs in an empty folder |
+| `command` | A command that takes the prompt on stdin and prints its reply. It runs in an empty folder. A path such as `./mine.sh` is from the factory's root |
 | `bedrock` | A model ID on Amazon Bedrock, asked through the `aws` command and your own sign-in. `region` and `profile` are optional |
 | `projects` | The projects this model may be asked about, by folder name. Left out, it's only the factory itself, `factory`. `"*"` is every project |
-| `timeout` | Seconds to wait, 300 unless you say |
+| `timeout` | Seconds to wait, 100 unless you say. Many agents stop a command after 120 |
 
 **Check `projects` before you add a customer's.** The question goes to that
 model's provider, so name only the projects whose owner has agreed to it. If one
-chosen model isn't cleared for a project, none is asked.
+chosen model isn't cleared for a project, none is asked. In a project's own folder,
+that project has to be cleared whatever the agent says. At the factory's root the
+script can only go by the project the agent names, so for a customer's work start
+the session in that project's folder.
 
 Keep keys out of `loop.json`. Each command uses the sign-in it already has.
 
@@ -114,11 +119,13 @@ JSON
 JSON
 ```
 
-`ask --with ergo` asks that one instead, this once. `like` and `ask` refuse to be
+`ask --with ergo` asks only that one of the models you chose, this once. `like` and `ask` refuse to be
 told the recommendation, so neither can lean towards it. `add`
 is for a question written as ordinary text, which no hook can see, and for other
 coding agents. What it writes is the agent's word for what you said, so the list
-marks it as recorded by the agent.
+marks it as recorded by the agent. The rest came through Claude Code's hook. That's
+a help when you read the list, and not proof: an agent with a shell could run the
+hook itself.
 
 ## What's kept
 
@@ -131,9 +138,11 @@ nothing sends it anywhere.
   uses, as the rest of the conversation does. The other models never get them.
 - **Secrets are taken out by their shape:** cloud and code host keys, tokens,
   private keys, a password in a link, and `password=` with its value. One with no
-  known shape stays, so don't type secrets into an answer.
+  known shape stays, so don't type secrets into an answer. The same goes for what
+  other models are sent.
 - **Lines are kept a year.** To change that, put this in `loop.json`:
-  `"decisions": {"keep_days": 90}`. The next answer drops what's past it.
+  `"decisions": {"keep_days": 90}`. The next answer drops what's past it for good,
+  for everyone who takes that change, so look twice at a pull request that lowers it.
 - **On Windows** the file has its folder's permissions. On macOS and Linux only
   your account can read it.
 - **One person to a clone.** If two people share one, their choices mix.
