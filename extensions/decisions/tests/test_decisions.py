@@ -109,7 +109,8 @@ class TheEvent(Case):
         """What a real session's hook was given for two picks and typed words, with its other fields left out."""
         found = self.one({"Which of these should we fix this week?":
                           'Wrong dates in emails (Recommended), Slow search, "and a banner, for the sale"'},
-                         options=["Wrong dates in emails (Recommended)", "Broken footer link (Recommended)", "Slow search"],
+                         options=["Wrong dates in emails (Recommended)", "Broken footer link (Recommended)",
+                                  "Slow search"],
                          several=True, question="Which of these should we fix this week?")
         self.assertEqual((found["chosen"], found["said"], found["recommended"]),
                          (["Wrong dates in emails", "Slow search"], "and a banner, for the sale", None))
