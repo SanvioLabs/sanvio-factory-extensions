@@ -759,6 +759,7 @@ class Models(Case):
                             ("{" * 5000, None), ('{"pick": "B", "alt": {"pick": "A"}}', 1),
                             ('{"pick": "B"} in the form ' + json.dumps(decisions.SHOWN[0]), 1),
                             ("{" * 300 + ' {"pick": "B"}', 1), ("{" * 3000 + ' {"pick": "B"}', None),
+                            ('{"pick": "A"}' + "{" * 3000 + '{"pick": "B"}', None),
                             ('{"pick": "A"} or {"pick": "B"}', None), ('{"pick": "B"}\n{"pick": "b"}', 1)):
             self.assertEqual(decisions.pick_in(said, two)[0], place, said[-60:])
         self.assertEqual(decisions.pick_in('{"pick": null, "why": "no tests"}', two)[1], "no tests")
