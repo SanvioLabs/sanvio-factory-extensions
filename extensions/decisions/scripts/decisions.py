@@ -202,14 +202,14 @@ class Record:
         models picked, into self.asked."""
         not_a_link(self.path)
         self.asked = []
+        for left in self.folder.glob("decisions-*.tmp"):  # from a write that was cut off
+            left.unlink()
         try:
             lines = self.path.read_text(encoding="utf-8", errors="replace").split("\n")
         except FileNotFoundError:
             return 0, [], []
         oldest = (self.now - timedelta(days=keep_days(self.root))).strftime(WHEN)
         last, kept, unread, self.dropped = 0, [], [], 0
-        for left in self.folder.glob("decisions-*.tmp"):  # from a write that was cut off
-            left.unlink()
         for line in lines:
             if not line.strip():
                 continue
@@ -233,7 +233,8 @@ class Record:
 
     def _write(self, last, kept, unread):
         if self.dropped:
-            self._drop_page()
+            with contextlib.suppress(OSError):  # Windows keeps a file another program holds, and an answer matters more
+                self._drop_page()
             self.dropped = 0
         handle, name = tempfile.mkstemp(".tmp", "decisions-", str(self.folder))  # readable by its owner only
         try:
@@ -285,8 +286,10 @@ class Record:
                 last += 1
                 ids.append(last)
                 used = asked_about(self.asked, one, session)
-                self.asked = [asked for asked in self.asked if asked is not used]
-                picks = used["models"] if used else {}
+                self.asked = [asked for asked in self.asked if asked is not used
+                              and not (session and asked.get("session") == session and same_question(asked, one))]
+                since = (self.now - timedelta(days=ASKED_KEPT)).strftime(WHEN)
+                picks = used["models"] if used and (used.get("picked") or used["at"]) >= since else {}
                 if used:
                     one = dict(one, project=used["project"])  # the agent said which it was about when it checked
                 kept.append(dict({"v": VERSION, "id": last, "at": self.now.strftime(WHEN)}, **one,
@@ -296,16 +299,16 @@ class Record:
 
     def note_question(self, project, question, options, picks=None, session=None):
         """Keep that a question was checked, until the person answers it: which project it's about, which the question
-        box can't tell, and what each model picked, for `score`. It takes the place of the session's earlier check,
-        but without picks of its own it leaves that one's, and their date."""
+        box can't tell, and what each model picked, for `score`. It takes the place of the session's earlier check
+        for that project, but without picks of its own it leaves that one's, and their date."""
         now = {"at": self.now.strftime(WHEN), "project": project, "question": question, "options": options,
                "models": picks or {}, "session": session}
         with locked(self.folder):
             last, kept, unread = self._read()
             before = [one for one in self.asked if same_question(one, now) and one.get("session") == session
-                      and (session or one["project"] == project)]
-            if picks is None and before and before[-1]["project"] == project and before[-1]["models"]:
-                now.update(models=before[-1]["models"], at=before[-1]["at"])
+                      and one["project"] == project]
+            if picks is None and before and before[-1]["models"]:
+                now.update(models=before[-1]["models"], picked=before[-1].get("picked") or before[-1]["at"])
             self.asked = [one for one in self.asked if one not in before][-19:] + [now]
             self._write(last, kept, unread)
 
@@ -343,7 +346,8 @@ def is_asked(found):
     return (isinstance(found, dict) and isinstance(found.get("at"), str) and is_time(found["at"])
             and isinstance(found.get("project"), str) and isinstance(found.get("question"), str)
             and texts(found.get("options")) and is_picks(found.get("models"))
-            and (found.get("session") is None or isinstance(found["session"], str)))
+            and (found.get("session") is None or isinstance(found["session"], str))
+            and (found.get("picked") is None or isinstance(found["picked"], str) and is_time(found["picked"])))
 
 
 def same_question(one, other):
@@ -353,15 +357,19 @@ def same_question(one, other):
 
 def asked_about(asked, answered, session=None):
     """The check an answer belongs to, or None. The question box at the factory's root can't tell the project, so there
-    the session's own check says it. One from another session, or from none, never moves an answer to its project."""
+    the session's own check says it, unless it checked the question for two. One from another session, or from none,
+    never moves an answer to its project."""
     same = [one for one in asked if same_question(one, answered)]
     own = [one for one in same if session and one.get("session") == session]
+    if own and answered["by"] == "box" and answered["project"] == FACTORY:
+        return own[0] if len(own) == 1 else None
     if answered["by"] == "box":
-        same = own + [one for one in same if not one.get("session")]
-        if own and answered["project"] == FACTORY:
-            return own[-1]
-    same = [one for one in same if one["project"] == answered["project"]]
-    return same[0] if len(same) == 1 else None
+        same = [one for one in same if not one.get("session")]
+    for some in (own, same):
+        some = [one for one in some if one["project"] == answered["project"]]
+        if some:
+            return some[0] if len(some) == 1 else None
+    return None
 
 
 def is_time(text):
@@ -517,7 +525,7 @@ def from_agent(found, root):
 COMMON = frozenset("a an and are as at be by do does for from how i in is it its of on or our should so that the them "
                    "then these this to we what when where which who will with you your".split())
 
-SMALL = frozenset("a an the it its this that these those them".split())
+SMALL = frozenset("a an the it its".split())
 
 
 @functools.lru_cache(maxsize=None)

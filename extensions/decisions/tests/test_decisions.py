@@ -579,8 +579,8 @@ class Looking(Case):
             return decisions.Record(self.root).read()[0][-1]["project"]
         self.like(*check)
         self.assertEqual(answer("s2"), "factory")
-        self.like(*check[:-1] + ("site",))  # the newest check in the session is the one that counts
-        self.assertEqual(answer("s1"), "site")
+        self.like(*check[:-1] + ("site",))
+        self.assertEqual(answer("s1"), "factory")  # it was checked for two projects, so nothing says which
         self.assertEqual(answer("s1"), "factory")
         self.like(*check[:-2])  # it named no project, so there's nothing to note
         self.assertEqual(answer("s1"), "factory")
@@ -927,7 +927,11 @@ class Models(Case):
         self.ask(project="blog")
         shop, blog, root = (past("Merge now or wait?", ["Merge now", "Wait"], "Wait", project=name)
                             for name in ("shop", "blog", "factory"))
-        self.assertEqual([one["project"] for one in self.opened()], ["blog"])  # the session's newest check of it
+        self.assertEqual([one["project"] for one in self.opened()], ["shop", "blog"])
+        self.assertIsNone(decisions.asked_about(self.opened(), root, "s1"))
+        decisions.Record(self.root).add([shop], "s1")
+        self.assertEqual(self.opened(), [])
+        self.ask(project="blog")
         self.assertEqual(decisions.asked_about(self.opened(), root, "s1")["project"], "blog")
         self.assertEqual(decisions.asked_about(self.opened(), blog, "s1")["project"], "blog")
         for answered, session in ((root, "s2"), (root, None), (blog, "s2"), (shop, "s1"),
@@ -947,11 +951,26 @@ class Models(Case):
         self.assertEqual([one["models"] for one in self.opened()], [{"astra": "Merge now"}])
         later = decisions.Record(self.root, datetime.now(timezone.utc) + timedelta(days=6))
         later.note_question("shop", "Merge now or wait?", ["Merge now", "Wait"], session="s1")
-        self.assertEqual([one["at"][:10] for one in self.opened()], [datetime.now(timezone.utc).strftime("%Y-%m-%d")])
+        later = decisions.Record(self.root, datetime.now(timezone.utc) + timedelta(days=8))
+        later.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")], "s1")
+        kept = later.read()[0][-1]  # the check is new enough to say the project, and the pick is too old to count
+        self.assertEqual((kept["project"], "models" in kept), ("shop", False))
+
+    def test_models_picks_stay_with_the_session_that_adds_the_answer(self):
+        self.set_up(use=["astra"], **self.answering(astra='{"pick": "A"}'))
+        for session in ("s1", "s2"):
+            with mock.patch.dict(os.environ, {decisions.SESSION: session}):
+                self.ask()
+        with mock.patch.dict(os.environ, {decisions.SESSION: "s2"}):
+            self.run_it("add", stdin=json.dumps({"question": "Merge now or wait?", "options": ["Merge now", "Wait"],
+                                                 "answer": "Wait", "project": "shop"}))
+        self.assertEqual(decisions.Record(self.root).read()[0][-1]["models"], {"astra": "Merge now"})
+        self.assertEqual([one["session"] for one in self.opened()], ["s1"])
 
     def test_models_picks_arent_given_to_a_question_that_differs_by_a_sign(self):
         one = past("Upgrade the C++ code?", ["Yes", "No"], "Yes")
-        for question, same in (("Upgrade the C# code?", False), ("Upgrade the C++ code", True)):
+        for question, same in (("Upgrade the C# code?", False), ("Upgrade the C++ code", True),
+                               ("Upgrade this C++ code?", False)):
             self.assertIs(decisions.same_question(one, dict(one, question=question)), same)
 
     def opened(self):
@@ -1111,6 +1130,7 @@ class ThePage(Case):
                 (answer(["Postgres"]), answer(["Postgres 16"], ("Postgres 16", "SQLite")), None),
                 (answer([], said="green"), answer([], said="Green."), True),
                 (answer([], said="green"), answer([], said="blue"), None),
+                (answer([], said="use this one"), answer([], said="use that one"), None),
                 (answer(["Postgres"]), answer([], said="Postgres, but later"), None),
                 (answer([], said="Postgres, but later"), answer(["Postgres"]), None)):
             self.assertIs(decisions.same_way(then, now), same,
@@ -1214,6 +1234,30 @@ class ThePage(Case):
         self.assertEqual(decisions.Record(self.root, NOW + timedelta(days=400)).read(), ([], 0))
         self.assertEqual((left.exists(), page.exists()), (False, False))
         self.assertNotIn("Merge now", self.file.read_text(encoding="utf-8"))
+        self.file.unlink()
+        left.write_text("half a record", encoding="utf-8")
+        self.run_it("delete", "--all", yes="yes")
+        self.assertFalse(left.exists())
+
+    def test_delete_of_a_choice_past_its_days_takes_its_text_too(self):
+        self.record.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")])
+        self.page()
+        self.assertEqual(decisions.Record(self.root, NOW + timedelta(days=400)).delete(1), 0)
+        self.assertNotIn("Merge now", self.file.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / ".loop" / "decisions.html").exists())
+
+    def test_an_answer_is_kept_when_the_page_cant_be_deleted(self):
+        self.record.add([past("Merge now or wait?", ["Merge now", "Wait"], "Wait")])
+        self.page()
+        later = decisions.Record(self.root, NOW + timedelta(days=400))
+        with mock.patch.object(later, "_drop_page", mock.Mock(side_effect=PermissionError)):
+            later.add([past("Ship it?", ["Yes", "No"], "Yes")])
+        self.assertEqual([one["question"] for one in later.read()[0]], ["Ship it?"])
+
+    def test_a_question_without_options_is_looked_up_by_its_words(self):
+        long = [" ".join("word{}".format(n) for n in range(60)), "Neither"]
+        two = [past("Name the blog?", options, None, said="Field notes") for options in (long, [])]
+        self.assertEqual([len(near) for _one, near, _votes in decisions.looking_back(two)], [0, 1])
 
     def test_page_goes_when_a_choice_in_it_does(self):
         page = self.root / ".loop" / "decisions.html"

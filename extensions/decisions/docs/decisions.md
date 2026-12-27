@@ -103,8 +103,9 @@ To correct a choice, delete it.
 
 The page lists your decisions newest first, 25 to a page. Search them by word, project,
 kind or dates. Each has up to five dots, one for each similar earlier decision, and a
-filled dot means you decided the same way that time. One you typed, or whose answer
-isn't an option this time, can't be compared, so it gets no dot. So a row of filled dots is
+filled dot means you decided the same way that time. One whose answer isn't an
+option this time gets no dot, and nor does one you typed, unless you typed the same words
+both times. So a row of filled dots is
 something you decide the same way every time.
 
 At the top, bars show how often each second opinion matched what you decided, beside
@@ -162,8 +163,9 @@ nothing sends it anywhere.
   known shape stays, so don't type secrets into an answer. The same goes for what
   other models are sent.
 - **Lines are kept a year.** To change that, put this in `loop.json`:
-  `"decisions": {"keep_days": 90}`. The next answer drops what's past it for good,
-  for everyone who takes that change, so look twice at a pull request that lowers it.
+  `"decisions": {"keep_days": 90}`. What's past it goes for good the next time the
+  record is read or added to, for everyone who takes that change, so look twice at a
+  pull request that lowers it.
 - **On Windows** the file has its folder's permissions. On macOS and Linux only
   your account can read it.
 - **One person to a clone.** If two people share one, their choices mix.
