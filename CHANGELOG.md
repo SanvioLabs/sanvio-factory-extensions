@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-26 · A new extension, decisions
+
+It keeps a private record of what you choose when an agent asks, so the agent can
+say whether its next recommendation fits your past choices. It needs a factory on
+2027.01 or later, uses no model, and records nothing until you turn it on.
+
+**Do:** nothing, unless you want it: `./factory add decisions`, then
+`./factory decisions on`.
+
 ## 2026-12-26 · voice and projects no longer mistake a dead loop for a running one
 
 After a power cut they could say a loop was running when it wasn't, because another
