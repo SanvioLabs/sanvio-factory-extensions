@@ -4,9 +4,11 @@ Newest first.
 
 ## 2026-12-26 · A new extension, decisions
 
-It keeps a private record of what you choose when an agent asks, so the agent can
-say whether its next recommendation fits your past choices. It needs a factory on
-2027.01 or later, uses no model, and records nothing until you turn it on.
+It checks what your agent recommends in two ways. It keeps a private record of what
+you choose, and finds the closest past choices. And it can put the question to one or
+more other models you choose, each giving its own pick without being told your agent's.
+A score says how each does against what you then choose. It needs a factory on 2027.01
+or later. Nothing is recorded, and no model is asked, until you turn it on.
 
 **Do:** nothing, unless you want it: `./factory add decisions`, then
 `./factory decisions on`.

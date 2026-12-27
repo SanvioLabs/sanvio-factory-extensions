@@ -1,7 +1,7 @@
 {
   "name": "decisions",
-  "description": "Keep a private record of what you choose when an agent asks, so it can say whether its next recommendation fits your past choices",
-  "commands": {"decisions": {"script": "scripts/decisions.py", "help": "Your past choices, and whether a recommendation fits them"}},
+  "description": "Check an agent's recommendations: against your own past choices, and against other models you choose",
+  "commands": {"decisions": {"script": "scripts/decisions.py", "help": "Check a recommendation against your past choices and other models"}},
   "files": [
     {"from": "extensions/decisions/scripts/decisions.py", "to": "scripts/decisions.py"},
     {"from": "extensions/decisions/docs/decisions.md", "to": "docs/decisions.md"},
@@ -9,15 +9,16 @@
   ],
   "rows": {
     "scripts/README.md": [
-      "| [`decisions.py`](decisions.py) | A private record of your choices, and the closest past ones: `on`, `off`, `like`, `add`, `score`, `delete`. From the `decisions` extension; [`docs/decisions.md`](../docs/decisions.md) has how |"
+      "| [`decisions.py`](decisions.py) | Checks a recommendation against your past choices (`like`) and other models (`ask`), and says how each does (`score`). From the `decisions` extension; [`docs/decisions.md`](../docs/decisions.md) has how |"
     ],
     "docs/README.md": [
-      "| [`decisions.md`](decisions.md) | How an agent can say whether its recommendation fits your past choices, and what's kept. From the `decisions` extension |"
+      "| [`decisions.md`](decisions.md) | How to check an agent's recommendations against your past choices and other models, and what's kept. From the `decisions` extension |"
     ]
   },
   "loop_keys": ["decisions"],
   "setup": [
     "Nothing is recorded yet. To start, run ./factory decisions on, which says what's kept and asks for a yes",
-    "Then put the lines in docs/decisions.md in your AGENTS.md, so your agent looks up past choices before it recommends"
+    "Then put the lines in docs/decisions.md in your AGENTS.md, so your agent checks before it recommends",
+    "To have other models give their own pick, add them to loop.json as docs/decisions.md shows, then run ./factory decisions use <names>"
   ]
 }
