@@ -101,7 +101,8 @@ check.
 
 To correct a choice, delete it.
 
-The page shows your choices newest first, 25 to a page, with a search and filters.
+The page shows your choices newest first, 25 to a page. Search them by word, project,
+kind or dates.
 Beside each are up to five dots, the closest choices you'd made before it, and a filled
 dot is one that went the same way. So a row of filled dots is something you decide the
 same way every time. The bars at the top are `score`'s figures. Two histograms show

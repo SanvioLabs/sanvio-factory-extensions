@@ -45,6 +45,8 @@ button[aria-disabled=true]{opacity:.5;cursor:default;border-color:var(--line)}
 #list{scroll-margin-top:12px}
 #dots{margin-bottom:8px}
 #find{flex:1 1 220px}
+#dates{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+#count{flex:1 1 150px}
 :focus-visible{outline:3px solid var(--run);outline-offset:2px}
 #charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px 32px;margin:16px 0 20px}
 figure{margin:0}
@@ -109,7 +111,12 @@ footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
 <option value="models">Other models asked</option>
 <option value="agent">Recorded by the agent</option>
 </select>
+<div id="dates">
+<label>From <input id="from" type="date"></label>
+<label>To <input id="to" type="date"></label>
+<button id="clear" type="button">Clear</button>
 <span class="soft" id="count" role="status"></span>
+</div>
 </div>
 <div id="charts" hidden>
 <figure id="when"><figcaption>When you made them</figcaption></figure>
@@ -247,10 +254,9 @@ const histogram = (id, groups, hint) => {
 const DAY = 86400000;
 const at = day => Date.parse(day + "T00:00:00Z");
 const named = (time, how) => new Date(time).toLocaleDateString(undefined, {timeZone: "UTC", ...how});
-// Days, weeks or months, by how long the whole record is, so a filter changes the bars and not what they stand for.
 const days = all.map(one => one.day).sort();
-const span = all.length ? (at(days[days.length - 1]) - at(days[0])) / DAY : 0;
-const unit = span < 31 ? "day" : span < 182 ? "week" : "month";
+const first = days[0], latest = days[days.length - 1];
+let unit = "day";
 const start = time => {
   const day = new Date(time);
   if (unit === "week") return time - (day.getUTCDay() + 6) % 7 * DAY;
@@ -260,11 +266,17 @@ const next = time => unit === "month" ? Date.UTC(new Date(time).getUTCFullYear()
   : time + (unit === "week" ? 7 : 1) * DAY;
 const saying = (name, ones) => name + ": " + many(ones.length, "choice") + (ones.some(one => one.recommended !== null)
   ? ", " + ones.filter(against).length.toLocaleString() + " against the recommendation." : ".");
+const dates = () => [$("from").value, $("to").value];
 const charts = found => {
   $("charts").hidden = !all.length;
   if (!all.length) return;
-  const periods = new Map();
-  for (let time = start(at(days[0])); time <= at(days[days.length - 1]); time = next(time)) periods.set(time, []);
+  // The bars cover the dates asked for, in days, weeks or months by how long that is. The other filters leave them be.
+  const [from, to] = dates(), periods = new Map();
+  let begin = from > first ? from : first, end = to && to < latest ? to : latest;
+  if (begin > end) [begin, end] = [first, latest];
+  const span = (at(end) - at(begin)) / DAY;
+  unit = span < 31 ? "day" : span < 182 ? "week" : "month";
+  for (let time = start(at(begin)); time <= at(end); time = next(time)) periods.set(time, []);
   for (const one of found) periods.get(start(at(one.day))).push(one);
   histogram("when", [...periods].map(([time, ones]) => ({count: ones.length,
     name: named(time, unit === "month" ? {month: "short"} : {month: "short", day: "numeric"}),
@@ -282,18 +294,19 @@ const charts = found => {
 };
 
 const EACH = 25;
-let page = 0, last = 0, drawn = [];
+let page = 0, last = 0, drawn = "";
 const draw = () => {
   const word = $("find").value.trim().toLowerCase(), project = $("project").value, kind = $("kind").value;
-  const found = all.filter(one => (!project || one.project === project)
+  const [from, to] = dates(), reversed = from && to && from > to;
+  const found = all.filter(one => (!project || one.project === project) && (!from || one.day >= from) && (!to || one.day <= to)
     && (!word || [one.question, one.said || "", ...one.options].join("\n").toLowerCase().includes(word))
     && (!kind || (kind === "against" ? against(one) : kind === "said" ? one.said !== null
       : kind === "models" ? Object.keys(one.models).length > 0 : one.by === "agent")));
   last = Math.max(0, Math.ceil(found.length / EACH) - 1);
   page = Math.min(page, last);
-  const from = page * EACH, shown = found.slice(from, from + EACH);
+  const before = page * EACH, shown = found.slice(before, before + EACH);
   $("list").replaceChildren(...shown.map(row));
-  $("count").textContent = last ? (from + 1).toLocaleString() + " to " + (from + shown.length).toLocaleString() + " of "
+  $("count").textContent = last ? (before + 1).toLocaleString() + " to " + (before + shown.length).toLocaleString() + " of "
     + found.length.toLocaleString() : many(found.length, "choice");
   $("pages").hidden = !last;
   if ($("page").length !== last + 1) $("page").replaceChildren(...Array.from({length: last + 1}, (_, at) => new Option(at + 1, at)));
@@ -302,11 +315,12 @@ const draw = () => {
   // Not disabled, which would drop the keyboard's place on the first and last page.
   $("newer").setAttribute("aria-disabled", page === 0);
   $("older").setAttribute("aria-disabled", page === last);
-  if (found.length !== drawn.length || found.some((one, place) => one !== drawn[place])) charts(found);
-  drawn = found;
+  const asked = JSON.stringify([word, project, kind, from, to]);
+  if (asked !== drawn) charts(found);
+  drawn = asked;
   $("dots").hidden = !found.length;
   $("none").hidden = found.length > 0;
-  $("none").textContent = all.length ? "No choice matches." : "Nothing is recorded yet.";
+  $("none").textContent = reversed ? "The first date is after the second." : all.length ? "No choice matches." : "Nothing is recorded yet.";
 };
 const turn = to => {
   if (to < 0 || to > last || to === page) return;
@@ -315,6 +329,12 @@ const turn = to => {
   $("list").scrollIntoView();
 };
 $("filter").addEventListener("input", () => { page = 0; draw(); });
+$("clear").addEventListener("click", () => {
+  for (const name of ["find", "project", "kind", "from", "to"]) $(name).value = "";
+  page = 0;
+  draw();
+});
+if (all.length) for (const name of ["from", "to"]) [$(name).min, $(name).max] = [first, latest];
 $("newer").addEventListener("click", () => turn(page - 1));
 $("older").addEventListener("click", () => turn(page + 1));
 $("page").addEventListener("change", () => turn(Number($("page").value)));
