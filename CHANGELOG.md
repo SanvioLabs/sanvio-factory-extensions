@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-28 · On Windows, azure-devops takes `az` from `PATH` only
+
+Windows can look for a program in the current folder first. The extension now
+runs the `az` on your `PATH`, and never one in the folder the loop is working on.
+
+**Do:** if you run the loop on Windows, run `./factory update azure-devops`.
+
 ## 2026-12-27 · Ask a question, or get updates
 
 The repo has GitHub Discussions now: *Q&A* for questions and *Announcements* for
