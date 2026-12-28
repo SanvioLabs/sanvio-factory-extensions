@@ -37,6 +37,7 @@ LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 MARK = re.compile(r"<!-- loop-reply(?: ([a-z]\d+))? -->")
 DID = ("fixed", "answered", "declined", "nothing")
 COMMENT_CAP, REPLY_CAP = 4000, 2000
+DIFF_CAP = 100_000  # characters of a change the reviewer can be given: as long as the loop allows
 TRIES = 3  # how often the same comments may end in an error before they're left
 QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
 pullRequest(number: $number) { number title url state headRefOid headRefName isCrossRepository
@@ -112,7 +113,7 @@ def check_prompt(waiting, answers, diff, tests, code):
         "problems that matter, one line each.\n"
         "Your last line must be exactly VERDICT: PASS or VERDICT: FIX.\n\n"
         "COMMENTS:\n\n{comments}\n\nREPLIES:\n{replies}\n\nCHANGE:\n{diff}\n\nTEST OUTPUT:\n{tests}\n"
-    ).format(ran=ran, comments=as_text(waiting), diff=loop.tail(diff, 60_000) or "(none)", tests=loop.tail(tests),
+    ).format(ran=ran, comments=as_text(waiting), diff=diff or "(none)", tests=loop.tail(tests),
              replies="\n".join("{} ({}): {}".format(i, a["did"], a["reply"]) for i, a in answers.items()))
 
 
@@ -366,7 +367,11 @@ class Replies:
                 tcode, tests = self.loop.sh(cfg["test_command"], cwd=tree, shell=True, timeout=cfg["test_timeout"],
                                             which="test_command")
                 self.loop.discard_edits(tree, issue, "TESTS", "the tests")
-            diff = self.git(tree, "diff", head, "HEAD")
+            # Plain, whatever this machine's Git settings are, and whole: the reviewer judges only what's in it.
+            diff = self.git(tree, "diff", "--no-color", "--no-ext-diff", "--no-textconv", head, "HEAD")
+            if len(diff) > DIFF_CAP:
+                return self.give_up(pull, issue, "the change is {:,} characters, over the {:,} a review can hold. It was "
+                                    "thrown away".format(len(diff), DIFF_CAP))
             rcode, review = self.loop.agent("reader_agent", check_prompt(waiting, answers, diff, tests, tcode), tree)
             self.loop.discard_edits(tree, issue, "REVIEW", "reviewer")
             verdict = loop.parse_verdict(review) if rcode == 0 else "FIX"
