@@ -1019,6 +1019,18 @@ class History(unittest.TestCase):
         self.assertIsNotNone(said.tzinfo)
         self.assertEqual(said.timestamp(), datetime(2026, 12, 26, 10).timestamp())
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "Windows can't be put in another zone for a test")
+    def test_history_tells_the_hour_that_comes_twice_apart(self):
+        with mock.patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+            try:
+                for now, zone in ((1793521800, "-07:00"), (1793525400, "-08:00")):  # 1:30 that night, and an hour on
+                    with mock.patch.object(monitor.time, "time", return_value=now):
+                        self.assertEqual(monitor.with_zone("2026-11-01T01:30:00"), "2026-11-01T01:30:00" + zone)
+            finally:
+                os.environ.pop("TZ")
+                time.tzset()
+
     def test_history_takes_nothing_else(self):
         for event in ("", "[]", "{}", self.event("post:build"), self.event(time=None), self.event(time="today")):
             with self.subTest(event=event):
@@ -1071,6 +1083,25 @@ class History(unittest.TestCase):
         self.assertEqual(self.record(), (0, ""))
         self.assertEqual(len(self.lines()), 1)
         self.assertEqual(other.read_text(), "keep")
+        (self.dir / "history.lock").unlink()
+        (self.dir / "history.lock").symlink_to(self.dir.parent / "made.txt")
+        self.assertEqual(self.record()[0], 1)
+        self.assertFalse((self.dir.parent / "made.txt").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows has no modes like these")
+    def test_history_lock_is_nobody_elses_to_hold(self):
+        self.record()
+        self.assertEqual((self.dir / "history.lock").stat().st_mode & 0o077, 0)
+
+    def test_history_with_a_line_that_breaks_a_reader_is_still_tidied(self):
+        self.dir.mkdir()
+        odd = ["[" * 3000, "[" * 100000, '{"time": "0001-01-01T00:00:00+00:00"}', '{"time": "9999-12-31T23:59:59-12:00"}',
+               '{"time": 1' + "0" * 100000 + "}"]
+        self.path.write_text(self.old(91) + "\n".join(odd) + "\n", encoding="utf-8")
+        self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(self.path.read_text(encoding="utf-8").splitlines()[:-1], odd)
+        long = json.dumps({"time": ago(0), "pr": "x" * monitor.LINE_MOST})
+        self.assertEqual(monitor.dated(long), (None, None))
 
     def test_history_waits_its_turn_and_leaves_the_file_be_when_nothing_is_old(self):
         self.record()
@@ -1090,10 +1121,11 @@ class History(unittest.TestCase):
             self.assertEqual(self.record()[0], 0)
         self.assertFalse((self.dir / "history.jsonl.part").exists())
         self.assertEqual(len(self.lines()), 2)
-        with mock.patch.object(loop, "try_lock", side_effect=OSError(95, "no locks here")):
-            self.assertEqual(self.record(), (0, ""))
-        with mock.patch.object(loop, "try_lock", return_value=False), mock.patch.object(monitor, "LOCK_SECONDS", 0):
-            self.assertEqual(self.record(), (0, ""))
+        for stuck in ({"side_effect": OSError(95, "no locks here")}, {"return_value": False}):
+            with mock.patch.object(loop, "try_lock", **stuck), mock.patch.object(monitor, "LOCK_SECONDS", 0):
+                code, said = self.record()
+            self.assertEqual(code, 0)
+            self.assertRegex(said, "history.lock")
         self.assertEqual(len(self.lines()), 4)  # and nothing was dropped without the lock
         self.record()
         self.assertEqual(len(self.lines()), 4)
@@ -1172,7 +1204,7 @@ class Trends(unittest.TestCase):
         self.assertEqual((found["starts"], found["days"]), ("2026-12-20", 14))
         self.assertEqual([one["day"][-2:] for one in found["each"]], ["20", "21", "22", "23", "24", "25", "26", "27"])
         self.assertEqual(found["finished"], {"merged": 4, "blocked": 1, "closed": 1})
-        self.assertEqual(found["spent"], {"cost": 17.5, "ended": 8, "uncosted": 2, "each_merge": 4.38})
+        self.assertEqual(found["spent"], {"cost": 17.5, "ended": 8, "uncosted": 2, "merges": 4, "each_merge": 4.38})
         self.assertEqual(found["first_round"], {"passed": 4, "of": 7})
         self.assertEqual(found["usual_minutes"], {"worked": 20.0, "waited": 180.0, "of": 5, "needs": 5})
         self.assertEqual(self.on(found, 21), {"day": "2026-12-21", "merged": 0, "blocked": 1, "cost": 9.5, "ended": 2, "uncosted": 0})
@@ -1191,9 +1223,9 @@ class Trends(unittest.TestCase):
 
     def test_trends_with_no_cost_reported(self):
         found = self.read(ended(20, 1, cost_usd=None), closed(20, 1, cost_usd=None))
-        self.assertEqual(found["spent"], {"cost": None, "ended": 1, "uncosted": 1, "each_merge": None})
+        self.assertEqual(found["spent"], {"cost": None, "ended": 1, "uncosted": 1, "merges": 1, "each_merge": None})
         found = self.read(ended(20, 1, cost_usd=0), closed(20, 1))  # a free model isn't one that didn't say
-        self.assertEqual(found["spent"], {"cost": 0, "ended": 1, "uncosted": 0, "each_merge": 0})
+        self.assertEqual(found["spent"], {"cost": 0, "ended": 1, "uncosted": 0, "merges": 1, "each_merge": 0})
         self.assertIsNone(self.read(ended(20, 1, "blocked"))["spent"]["each_merge"])
 
     def test_trends_waits_are_counted_only_from_the_run_that_opened_the_pull_request(self):
@@ -1209,6 +1241,25 @@ class Trends(unittest.TestCase):
             self.assertEqual(wait(ended(20, 1), dict(closed(20, 1), pr_closed_at=None))["of"], 0)
             self.assertEqual(wait(ended(20, 1), closed(20, 1, "open"))["of"], 0)
             self.assertEqual(wait(closed(20, 1))["of"], 0)  # opened before the history starts
+
+    def test_trends_spend_for_a_merge_counts_only_merges_whose_run_is_in_it(self):
+        backlog = [closed(21, n) for n in range(10, 15)]  # open already when the history started
+        found = self.read(*backlog, ended(20, 1, cost_usd=5), closed(21, 1))
+        self.assertEqual((found["finished"]["merged"], found["spent"]["merges"], found["spent"]["each_merge"]), (6, 1, 5.0))
+        self.assertIsNone(self.read(*backlog, ended(20, 1, "blocked", cost_usd=5))["spent"]["each_merge"])
+        found = self.read(ended(1, 2, cost_usd=9), closed(21, 2), ended(20, 1, cost_usd=5), closed(21, 1))  # ran long before
+        self.assertEqual((found["finished"]["merged"], found["spent"]["merges"], found["spent"]["each_merge"]), (2, 1, 5.0))
+
+    def test_trends_counts_a_pull_request_merged_before_its_run_was_noted(self):
+        with mock.patch.object(monitor, "ENOUGH", 1):
+            found = self.read(ended(20, 1, time=at(20, 15, 1)), closed(20, 1))
+        self.assertEqual((found["usual_minutes"]["waited"], found["usual_minutes"]["of"], found["spent"]["merges"]), (0, 1, 1))
+
+    def test_trends_of_a_long_history_dont_take_long(self):
+        lines = [dict(line, when=1e9) for n in range(6000) for line in (ended(20, 1), closed(20, 1))]
+        began = time.monotonic()
+        monitor.figures(lines, 90, 1e9)
+        self.assertLess(time.monotonic() - began, 5)
 
     def test_trends_first_round_means_its_tests_and_its_review(self):
         found = self.read(ended(20, 1), ended(20, 2, "blocked", review="FIX"), ended(20, 3, "blocked", tests="failed (1)"),
@@ -1238,11 +1289,13 @@ class Trends(unittest.TestCase):
 
     def test_trends_says_how_many_lines_it_cant_read(self):
         found = self.read(ended(20, 1), dict(ended(20, 2), v=2), dict(ended(20, 3), v=True), "half a li", "[]", "7", '{"v": 1}',
-                          dict(ended(20, 4), time="soon"), dict(ended(20, 5), at="post:build"), dict(ended(20, 5), at=[]))
-        self.assertEqual((found["spent"]["ended"], self.unread, self.shut), (1, 9, False))
+                          dict(ended(20, 4), time="soon"), dict(ended(20, 5), at="post:build"), dict(ended(20, 5), at=[]),
+                          dict(ended(20, 6), time="9999-12-31T23:59:59-12:00"), "[" * 3000, "[" * 100000)
+        self.assertEqual((found["spent"]["ended"], self.unread, self.shut), (1, 12, False))
 
     def test_trends_survives_a_line_someone_edited(self):
-        odd = {"cost_usd": "a lot", "minutes": [], "rounds": {}, "outcome": [], "pr": {}, "repo": [], "issue": {}, "pr_closed_at": 7}
+        odd = {"cost_usd": "a lot", "minutes": [], "rounds": {}, "outcome": [], "pr": {}, "repo": [], "issue": {},
+               "pr_closed_at": "0001-01-01T00:00:00+00:00"}
         for key, value in odd.items():
             with self.subTest(key=key):
                 self.read(dict(ended(20, 1), **{key: value}), dict(closed(20, 1), **{key: value}))

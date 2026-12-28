@@ -67,7 +67,7 @@ button:disabled{opacity:.6;cursor:default}
 #trends code{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace}
 .top{color:var(--soft);font-size:14px;border-bottom:1px solid var(--line);margin-top:14px}
 .bars{display:flex;height:150px;border-bottom:1px solid var(--soft)}
-.bars>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding-inline:clamp(0px,8%,3px)}
+.bars>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end}
 .bars>div:hover{background:var(--lane)}
 .bars i,.key i,.long i{display:block;background:var(--run)}
 .bars i{border-radius:3px 3px 0 0;min-height:3px}.bars i+i{border-radius:0}
@@ -78,6 +78,7 @@ i.blocked{background:repeating-linear-gradient(45deg,var(--stop) 0 3px,var(--bg)
 .key span{display:flex;gap:7px;align-items:center}.key i{width:14px;height:14px}
 .long{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 6.5em;gap:12px;align-items:center;margin-top:10px}
 .long i{height:26px;min-width:3px;border-radius:0 4px 4px 0}.long i.you{background:var(--you)}.long b{font-size:19px}
+.late{color:var(--stop)}
 .scroll{max-height:340px;overflow:auto;margin-top:8px}
 summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
 summary::before{content:"\25B8";margin-right:8px}[open]>summary::before{content:"\25BE"}
@@ -100,7 +101,7 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 #said:empty,#did:empty{display:none}
 #did{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:12px 18px;width:max-content;max-width:calc(100vw - 32px)}
 @media(max-width:1000px){#board,#trends{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
-@media(max-width:520px){.long{grid-template-columns:minmax(0,1fr) 6.5em}.long span{grid-column:1/-1;margin-bottom:-8px}th,td{padding-inline:8px}}
+@media(max-width:520px){.long{grid-template-columns:minmax(0,1fr) 6.5em}.long span{grid-column:1/-1;margin-bottom:-8px}th,td{padding-inline:6px}}
 </style>
 </head>
 <body>
@@ -248,6 +249,7 @@ const lasted = minutes => {
 // A bar for each day. parts are [class, a day's number], the lowest first. Pointing at a day says it in words below.
 function bars(name, each, parts, top, says) {
   const now = el("span", ""), chart = el("div", "bars"), tallest = Math.max(...each.map(one => parts.reduce((sum, part) => sum + part[1](one), 0)));
+  chart.style.gap = each.length > 31 ? "1px" : "5px";
   chart.append(...each.map(one => {
     const col = el("div", "");
     for (const [cls, number] of [...parts].reverse()) {
@@ -276,7 +278,8 @@ function usual(found) {
     bar.style.width = 100 * minutes / most + "%";
     return el("div", "long", el("span", "", name), bar, el("b", "", lasted(minutes)));
   };
-  return block("wide", waited > worked ? "Pull requests wait for a person longer than the loop works on them"
+  return block("wide", lasted(waited) === lasted(worked) ? "Pull requests wait for a person about as long as the loop works on them"
+    : waited > worked ? "Pull requests wait for a person longer than the loop works on them"
     : "The loop works on an issue for longer than its pull request waits for a person",
     note("The middle one of " + of + " pull requests merged or closed: half took less, half took more."),
     row("The loop working on it", "", worked), row("Waiting for a person", "you", waited));
@@ -293,19 +296,20 @@ function finished(found) {
       el("div", "key", swatch("", "Merged"), swatch("blocked", "Blocked"))] : []));
 }
 function spent(found) {
-  const {cost, ended, uncosted, each_merge} = found.spent;
+  const {cost, ended, uncosted, merges, each_merge} = found.spent, left = found.finished.merged - merges;
   if (cost === null) return block("", "No cost to show", note(ended ? "None of the " + howMany(ended, "run") + " reported what it cost."
     : "No issue ended in these days."));
-  const title = money(cost) + " spent" + (each_merge === null ? "" : ", about " + money(each_merge) + (found.finished.merged === 1 ? " for the one merge" : " for each of " + found.finished.merged + " merges"));
-  return block("", title, note((each_merge === null ? "Nothing was merged in these days. " : "Every run is in that, blocked ones too. ")
+  const title = money(cost) + " spent" + (each_merge === null ? "" : ", about " + money(each_merge) + (merges === 1 ? " for one merge" : " for each of " + merges + " merges"));
+  return block("", title, note("Every run that ended is in that, blocked ones too. "
+    + (left ? howMany(left, merges ? "other merge" : "merge") + (left === 1 ? " isn't: its run" : " aren't: their runs") + " ended before these days, or before the history. " : "")
     + (uncosted ? uncosted + " of " + howMany(ended, "run") + " reported no cost, so the real figure is higher."
-      : ended === 1 ? "The one run reported its cost." : "All " + ended + " runs reported their cost.")),
+      : (ended === 1 ? "The one run" : "All " + ended + " runs") + " reported a cost, though a step that was cut off may not have.")),
     ...(cost ? bars(title + ".", found.each, [["", one => one.cost]], most => "Most in a day: " + money(most),
       one => money(one.cost) + (one.uncosted ? ", and " + one.uncosted + " with no cost reported" : "")) : []));
 }
 function numbers(found) {
   const cells = (tag, ...texts) => el("tr", "", ...texts.map(text => el(tag, "", String(text))));
-  const head = cells("th", "Day", "Merged", "Blocked", "Spent", "No cost reported");
+  const head = cells("th", "Day", "Merged", "Blocked", "Spent", "No cost");
   for (const th of head.children) th.scope = "col";
   const box = el("div", "scroll", el("table", "", el("thead", "", head), el("tbody", "", ...[...found.each].reverse().map(one =>
     cells("td", dated(one.day, {weekday: "short", month: "short", day: "numeric"}), one.merged, one.blocked, money(one.cost), one.uncosted)))));
@@ -323,8 +327,8 @@ function drawTrends(found) {
     : [el("h2", "", "No history yet"), el("p", "", "It starts with the first issue that ends after you turn on two hooks. Type ",
       el("code", "", "./factory hooks on monitor"), ", then stop the loop and start it again. Nothing can fill in what came before.")]), old));
   const starts = dated(found.starts, {month: "long", day: "numeric", year: "numeric"}), short = found.each.length < found.days;
-  $("trends").replaceChildren(el("div", "wide", el("p", "", short ? "The history starts on " + starts + ", so this covers " + howMany(found.each.length, "day") + ", not " + found.days + "."
-    : "The last " + found.days + " days. The history starts on " + starts + "."), old),
+  $("trends").replaceChildren(el("div", "wide", el("p", "", short ? "The history goes back to " + starts + ", so this covers " + howMany(found.each.length, "day") + ", not " + found.days + "."
+    : "The last " + found.days + " days. The history goes back to " + starts + "."), old),
     usual(found), finished(found), spent(found), numbers(found));
 }
 async function trends() {
@@ -339,7 +343,12 @@ async function trends() {
     if (top) $("trends").querySelector(".scroll").scrollTop = top;
     if (inside && $("trends").querySelector(inside)) $("trends").querySelector(inside).focus({preventScroll: true});
   } catch (err) {
-    if (mine === asking) $("trends").replaceChildren(el("p", "wide", "The history couldn't be read. " + (err.answered ? err.message : "")));
+    if (mine !== asking) return;
+    trendsAt -= TRENDS_EVERY - 10000;  // try again sooner
+    const why = "The history couldn't be read just now. " + (err.answered ? err.message + " " : ""), had = $("trends").querySelector(".late");
+    if (had) had.remove();
+    if ($("trends").querySelector("section")) $("trends").prepend(el("p", "wide late", why + "These are the figures from before."));
+    else $("trends").replaceChildren(el("p", "wide", why));
   }
 }
 function show(which) {
