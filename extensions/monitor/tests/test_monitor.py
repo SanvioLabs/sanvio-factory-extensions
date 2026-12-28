@@ -966,6 +966,163 @@ class StartAndStop(Acting):
 
 
 @needs_core
+class History(unittest.TestCase):
+    """REQ-010: what the loop's hooks keep for Trends."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve() / ".loop"
+        self.path = self.dir / "history.jsonl"
+        settings = mock.patch.dict(os.environ)
+        settings.start()
+        self.addCleanup(settings.stop)
+        for name in ("SANVIO_KEEP_DAYS", "SANVIO_HOLD"):
+            os.environ.pop(name, None)
+
+    def event(self, at="post:issue", **more):
+        """An event as the loop gives it, with what the history mustn't keep."""
+        return json.dumps(dict({
+            "v": 1, "at": at, "time": ago(0), "repo": "o/r", "issue": 4, "round": 2, "outcome": "pr", "tests": "passed",
+            "review": "PASS", "cost_usd": 1.25, "minutes": 22.5, "pr": PR, "pr_closed_at": None, "folder": "/home/pat/x",
+            "checkout": "/home/pat/y"}, **more))
+
+    def record(self, event=None):
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            code = monitor.record_main(io.StringIO(self.event() if event is None else event), self.dir)
+        return code, said.getvalue()
+
+    def lines(self):
+        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+
+    def old(self, days, **more):
+        """A line from that many days back."""
+        return json.dumps(dict({"v": 1, "at": "post:issue", "time": monitor.with_zone(ago(days * 1440))}, **more)) + "\n"
+
+    def test_history_gets_one_line_for_each_end_and_each_close(self):
+        self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(self.record(self.event("post:pr", outcome="merged", pr_closed_at="2026-12-26T10:00:00Z")), (0, ""))
+        first, second = self.lines()
+        import export
+        self.assertEqual(set(first), {key for key, _ in export.FIELDS} | {"v"})
+        self.assertEqual({k: first[k] for k in ("v", "at", "repo", "issue", "outcome", "rounds", "tests", "review", "cost_usd",
+                                                "minutes", "pr")},
+                         {"v": 1, "at": "post:issue", "repo": "o/r", "issue": 4, "outcome": "pr", "rounds": 2, "tests": "passed",
+                          "review": "PASS", "cost_usd": 1.25, "minutes": 22.5, "pr": PR})
+        self.assertEqual((second["at"], second["outcome"], second["pr_closed_at"]), ("post:pr", "merged", "2026-12-26T10:00:00Z"))
+        self.assertNotIn("/home/pat", self.path.read_text(encoding="utf-8"))
+
+    def test_history_says_which_zone_its_times_are_in(self):
+        self.record(self.event(time="2026-12-26T10:00:00"))
+        said = datetime.fromisoformat(self.lines()[0]["time"])
+        self.assertIsNotNone(said.tzinfo)
+        self.assertEqual(said.timestamp(), datetime(2026, 12, 26, 10).timestamp())
+
+    def test_history_takes_nothing_else(self):
+        for event in ("", "[]", "{}", self.event("post:build"), self.event(time=None), self.event(time="today")):
+            with self.subTest(event=event):
+                code, said = self.record(event)
+                self.assertEqual(code, 1)
+                self.assertRegex(said, r"^monitor: nothing was recorded \(.*\)\n\Z")
+        self.assertFalse(self.path.exists() and self.path.read_bytes())
+
+    def test_history_drops_lines_past_their_days_unless_held(self):
+        kept = self.old(89) + "half a li\n" + '{"v": 9}\n{"v": 9, "time": "soon"}\n'
+        for name, env, stays in (("90 days", {}, False), ("held", {"SANVIO_HOLD": "on"}, True),
+                                 ("held in other words", {"SANVIO_HOLD": " Yes "}, True), ("not held", {"SANVIO_HOLD": "off"}, False),
+                                 ("100 days", {"SANVIO_KEEP_DAYS": "100"}, True), ("not a number", {"SANVIO_KEEP_DAYS": "x"}, False),
+                                 ("0 days", {"SANVIO_KEEP_DAYS": "0"}, False)):
+            with self.subTest(name), mock.patch.dict(os.environ, env):
+                self.dir.mkdir(exist_ok=True)
+                self.path.write_text(self.old(91) + kept, encoding="utf-8")
+                self.assertEqual(self.record(), (0, ""))
+                found = self.path.read_text(encoding="utf-8").splitlines(True)
+                self.assertEqual("".join(found[:-1]), (self.old(91) if stays else "") + kept)
+                self.assertEqual(json.loads(found[-1])["issue"], 4)
+                self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["history.jsonl", "history.lock"])
+
+    def test_history_reads_its_days_as_the_core_does(self):
+        import gateway
+        for days in ("", "30", "-1", "4000000", "x", " 7 "):
+            for hold in ("", "on", "1", "TRUE", " yes", "no"):
+                with mock.patch.dict(os.environ, {"SANVIO_KEEP_DAYS": days, "SANVIO_HOLD": hold}):
+                    self.assertEqual((monitor.keep_days(), monitor.held()), (gateway.keep_days(), gateway.held()), (days, hold))
+
+    def test_history_after_half_a_line_starts_a_new_one(self):
+        self.dir.mkdir()
+        self.path.write_text('{"v": 1, "at"', encoding="utf-8")
+        self.record()
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8").splitlines()[1])["issue"], 4)
+
+    def test_history_is_never_written_through_a_link(self):
+        self.dir.mkdir()
+        other = self.dir.parent / "mine.txt"
+        other.write_text("keep")
+        try:
+            self.path.symlink_to(other)
+        except OSError:
+            self.skipTest("no links here")
+        self.assertEqual(self.record()[0], 1)
+        self.assertEqual(other.read_text(), "keep")
+        self.path.unlink()
+        self.path.write_text(self.old(91), encoding="utf-8")
+        (self.dir / "history.jsonl.part").symlink_to(other)
+        self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(len(self.lines()), 1)
+        self.assertEqual(other.read_text(), "keep")
+
+    def test_history_waits_its_turn_and_leaves_the_file_be_when_nothing_is_old(self):
+        self.record()
+        with mock.patch.object(monitor.os, "replace") as replaced:
+            self.record()
+        replaced.assert_not_called()
+        self.path.write_text(self.old(91), encoding="utf-8")
+        turns = [False, False, True]
+        with mock.patch.object(loop, "try_lock", lambda guard: turns.pop(0)):
+            self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_history_that_cant_be_tidied_or_locked_still_gets_its_line(self):
+        self.dir.mkdir()
+        self.path.write_text(self.old(91), encoding="utf-8")
+        with mock.patch.object(monitor.os, "replace", side_effect=PermissionError), mock.patch.object(monitor.time, "sleep"):
+            self.assertEqual(self.record()[0], 0)
+        self.assertFalse((self.dir / "history.jsonl.part").exists())
+        self.assertEqual(len(self.lines()), 2)
+        with mock.patch.object(loop, "try_lock", side_effect=OSError(95, "no locks here")):
+            self.assertEqual(self.record(), (0, ""))
+        with mock.patch.object(loop, "try_lock", return_value=False), mock.patch.object(monitor, "LOCK_SECONDS", 0):
+            self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(len(self.lines()), 4)  # and nothing was dropped without the lock
+        self.record()
+        self.assertEqual(len(self.lines()), 4)
+
+    def test_history_loses_no_line_when_many_loops_write_at_once(self):
+        """As the hooks run it: the script itself, a process each. Every other line is past its days, so the file is
+        written again all the while."""
+        factory = self.dir.parent / "factory"
+        shutil.copytree(str(ROOT / "scripts"), str(factory / "scripts"), ignore=shutil.ignore_patterns("__pycache__"))
+        path = factory / ".loop" / "history.jsonl"
+
+        def loops(first):
+            for number in range(first, first + 6):
+                done = subprocess.run([sys.executable, str(factory / "scripts" / "monitor.py"), "record"], cwd=str(self.dir.parent),
+                                      input=self.event(issue=number, time=ago(number % 2 * 91 * 1440)), text=True,
+                                      capture_output=True)
+                self.done.append((done.returncode, done.stderr))
+        self.done = []
+        threads = [threading.Thread(target=loops, args=(first,)) for first in (10, 20, 30, 40, 50)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(self.done, [(0, "")] * 30)
+        found = [json.loads(line)["issue"] for line in path.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(sorted(found), [n for first in (10, 20, 30, 40, 50) for n in range(first, first + 6, 2)])
+
+
+@needs_core
 class Serving(Files):
     """SEC-001, with the voice extension's checks and tests."""
 
