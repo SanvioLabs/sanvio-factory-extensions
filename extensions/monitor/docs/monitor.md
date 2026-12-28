@@ -66,11 +66,15 @@ line to `.loop/history.jsonl`, every project's included. A line holds the repo, 
 issue's number, how it ended, its rounds, tests and review results, minutes and cost,
 and its pull request's link. It never holds a title or any text.
 
+The loop notes a merge when it next looks, so one made while it's stopped is added
+when it starts again. A pull request it has seen closed isn't watched any more, so one
+you reopen and merge later stays down as closed.
+
 **Turn them on early.** The history starts that day, and nothing can fill in what
 came before. A later version of this page will show it as charts.
 
 Lines are kept 90 days, or as many as `SANVIO_KEEP_DAYS` says, and none are dropped
-while `SANVIO_HOLD` is on. `./factory hooks off monitor` stops it. The file stays
+while `SANVIO_HOLD` is on. A line that can't be read stays. `./factory hooks off monitor` stops it. The file stays
 until you delete it.
 
 ## When the page isn't sure

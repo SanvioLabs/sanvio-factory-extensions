@@ -66,6 +66,7 @@ HISTORY = "history.jsonl"  # in the factory's own .loop, for its loop and every 
 HISTORY_VERSION = 1  # on each line, so a later reader knows what it holds
 RECORDED = ("post:issue", "post:pr")
 KEEP_DAYS = 90
+LINE_MOST = 4000  # characters in one line of it. record's are under 1000, and a huge one can take minutes to read
 LOCK_SECONDS = 5  # how long record waits for another loop's
 # Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see. A tab, a
 # line's end, an emoji's own joiners and those some scripts need are left alone: marked() decides.
@@ -88,9 +89,11 @@ def amount(value):
 
 
 def moment(text, shift=0.0):
-    """A time the loop wrote, in seconds since the epoch, or None."""
+    """A time the loop wrote, in seconds since the epoch, or None. One before 1970 or after 2096 is None too: nothing
+    writes it, and a calendar can't hold them all."""
     try:
-        return datetime.fromisoformat(text).timestamp() + shift
+        at = datetime.fromisoformat(text).timestamp() + shift
+        return at if 0 <= at < 4e9 else None
     except (TypeError, ValueError, OverflowError, OSError):
         return None
 
@@ -357,8 +360,10 @@ def held():
 
 def with_zone(text):
     """The loop's time with this machine's zone on it. The loop writes none, and one in a container can be on another
-    zone than the page that reads the line."""
-    return datetime.fromisoformat(text).astimezone().isoformat(timespec="seconds")
+    zone than the page that reads the line. An hour that comes twice, as clocks go back, is the one nearer now."""
+    said = datetime.fromisoformat(text)
+    return min((said.replace(fold=fold).astimezone() for fold in (0, 1)),
+               key=lambda at: abs(at.timestamp() - time.time())).isoformat(timespec="seconds")
 
 
 def record(stdin, folder):
@@ -370,26 +375,36 @@ def record(stdin, folder):
     line = dict({key: event.get(name) for key, name in export.FIELDS}, v=HISTORY_VERSION, time=with_zone(event["time"]))
     path = folder / HISTORY
     folder.mkdir(parents=True, exist_ok=True)
-    with history_lock(folder) as alone:
-        if path.is_symlink():
-            raise OSError("{} is a link".format(HISTORY))
-        with open(path, "a+b") as out:
+    guard = folder / "history.lock"
+    with history_lock(guard) as alone:
+        with ours(path, 0o666) as out:
             if out.tell():  # a machine that lost power can leave half a line, which mustn't take this one with it
                 out.seek(-1, os.SEEK_END)
                 torn = out.read(1) != b"\n"
             else:
                 torn = False
             out.write((b"\n" if torn else b"") + json.dumps(line, sort_keys=True).encode("utf-8") + b"\n")
-        if alone and not held():
+        if not alone:
+            print("monitor: the line was added, but old ones weren't looked for: something else has {}".format(guard),
+                  file=sys.stderr)
+        elif not held():
             prune(path, time.time() - keep_days() * 86400)
 
 
+def ours(path, mode):
+    """A file open to add to, made if it isn't there, and never through a link."""
+    if path.is_symlink():  # said here for Windows, which has no O_NOFOLLOW
+        raise OSError("{} is a link".format(path.name))
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(str(path), flags, mode), "a+b")
+
+
 @contextmanager
-def history_lock(folder):
+def history_lock(path):
     """Whether this has the history to itself. Each project's loop writes to it too, and a line added while another
     drops the old ones would be lost. The system lets go of the lock if this dies. One that can't be had in time means
-    the line is still added, and nothing is dropped."""
-    with open(folder / "history.lock", "a+b") as guard:
+    the line is still added and nothing old is dropped, though that line can be lost if the other is dropping some."""
+    with ours(path, 0o600) as guard:  # nobody else's, or any account here could hold it
         until = time.monotonic() + LOCK_SECONDS
         try:
             alone = loop.try_lock(guard)
@@ -401,14 +416,21 @@ def history_lock(folder):
         yield alone
 
 
+def dated(line):
+    """(what a line of the history holds, when it was written), or (None, None) when it can't be read."""
+    try:
+        found = json.loads(line) if len(line) <= LINE_MOST else None
+        at = moment(found["time"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        at = None
+    return (None, None) if at is None else (found, at)
+
+
 def prune(path, before):
     """Drop the lines written before a time. The new file replaces the old whole, so a reader sees one or the other. A
     line whose time can't be read stays. When it can't be done now, the next line's turn does it."""
     def old(line):
-        try:
-            at = moment(json.loads(line)["time"])
-        except (ValueError, KeyError, TypeError):
-            return False
+        at = dated(line)[1]
         return at is not None and at < before
     part = path.with_name(HISTORY + ".part")
     try:

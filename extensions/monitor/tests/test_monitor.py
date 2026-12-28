@@ -1019,6 +1019,18 @@ class History(unittest.TestCase):
         self.assertIsNotNone(said.tzinfo)
         self.assertEqual(said.timestamp(), datetime(2026, 12, 26, 10).timestamp())
 
+    @unittest.skipUnless(hasattr(time, "tzset"), "Windows can't be put in another zone for a test")
+    def test_history_tells_the_hour_that_comes_twice_apart(self):
+        with mock.patch.dict(os.environ, {"TZ": "America/Los_Angeles"}):
+            time.tzset()
+            try:
+                for now, zone in ((1793521800, "-07:00"), (1793525400, "-08:00")):  # 1:30 that night, and an hour on
+                    with mock.patch.object(monitor.time, "time", return_value=now):
+                        self.assertEqual(monitor.with_zone("2026-11-01T01:30:00"), "2026-11-01T01:30:00" + zone)
+            finally:
+                os.environ.pop("TZ")
+                time.tzset()
+
     def test_history_takes_nothing_else(self):
         for event in ("", "[]", "{}", self.event("post:build"), self.event(time=None), self.event(time="today")):
             with self.subTest(event=event):
@@ -1071,6 +1083,25 @@ class History(unittest.TestCase):
         self.assertEqual(self.record(), (0, ""))
         self.assertEqual(len(self.lines()), 1)
         self.assertEqual(other.read_text(), "keep")
+        (self.dir / "history.lock").unlink()
+        (self.dir / "history.lock").symlink_to(self.dir.parent / "made.txt")
+        self.assertEqual(self.record()[0], 1)
+        self.assertFalse((self.dir.parent / "made.txt").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows has no modes like these")
+    def test_history_lock_is_nobody_elses_to_hold(self):
+        self.record()
+        self.assertEqual((self.dir / "history.lock").stat().st_mode & 0o077, 0)
+
+    def test_history_with_a_line_that_breaks_a_reader_is_still_tidied(self):
+        self.dir.mkdir()
+        odd = ["[" * 3000, "[" * 100000, '{"time": "0001-01-01T00:00:00+00:00"}', '{"time": "9999-12-31T23:59:59-12:00"}',
+               '{"time": 1' + "0" * 100000 + "}"]
+        self.path.write_text(self.old(91) + "\n".join(odd) + "\n", encoding="utf-8")
+        self.assertEqual(self.record(), (0, ""))
+        self.assertEqual(self.path.read_text(encoding="utf-8").splitlines()[:-1], odd)
+        long = json.dumps({"time": ago(0), "pr": "x" * monitor.LINE_MOST})
+        self.assertEqual(monitor.dated(long), (None, None))
 
     def test_history_waits_its_turn_and_leaves_the_file_be_when_nothing_is_old(self):
         self.record()
@@ -1090,10 +1121,11 @@ class History(unittest.TestCase):
             self.assertEqual(self.record()[0], 0)
         self.assertFalse((self.dir / "history.jsonl.part").exists())
         self.assertEqual(len(self.lines()), 2)
-        with mock.patch.object(loop, "try_lock", side_effect=OSError(95, "no locks here")):
-            self.assertEqual(self.record(), (0, ""))
-        with mock.patch.object(loop, "try_lock", return_value=False), mock.patch.object(monitor, "LOCK_SECONDS", 0):
-            self.assertEqual(self.record(), (0, ""))
+        for stuck in ({"side_effect": OSError(95, "no locks here")}, {"return_value": False}):
+            with mock.patch.object(loop, "try_lock", **stuck), mock.patch.object(monitor, "LOCK_SECONDS", 0):
+                code, said = self.record()
+            self.assertEqual(code, 0)
+            self.assertRegex(said, "history.lock")
         self.assertEqual(len(self.lines()), 4)  # and nothing was dropped without the lock
         self.record()
         self.assertEqual(len(self.lines()), 4)
