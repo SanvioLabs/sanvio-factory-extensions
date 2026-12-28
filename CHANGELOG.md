@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-28 · review-replies has the whole change reviewed
+
+In a change over 60,000 characters, the agent that checks it was given only the
+end and wasn't told. Now it gets all of it. A change over 100,000 characters is
+thrown away without a review, and the log says so.
+
+**Do:** run `./factory update review-replies`.
+
 ## 2026-12-28 · On Windows, azure-devops takes `az` from `PATH` only
 
 Windows can look for a program in the current folder first. The extension now
