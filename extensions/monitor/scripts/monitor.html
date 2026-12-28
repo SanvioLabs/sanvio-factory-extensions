@@ -55,6 +55,35 @@ button:disabled{opacity:.6;cursor:default}
 .card.now{border:2px solid var(--run);padding:9px 11px}
 .tag{font-weight:700}.tag.blocked,.tag.off{color:var(--stop)}.tag.pr,.tag.merged{color:var(--ok)}
 .none{color:var(--soft);font-size:15px;padding:4px 2px}
+#views{display:flex}
+#views button{border-radius:0}#views button+button{margin-left:-1px}
+#views button:first-child{border-radius:8px 0 0 8px}#views button:last-child{border-radius:0 8px 8px 0}
+#views [aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#period{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+#trends{display:grid;gap:28px 40px;grid-template-columns:repeat(2,minmax(0,1fr));padding-block:6px 10px}
+#trends section{border-top:8px solid var(--line);padding-top:12px}
+#trends .wide{grid-column:1/-1}#trends section.wide{border-color:var(--you)}
+#trends h2{font-size:21px;line-height:1.25;display:block;margin-bottom:4px}
+#trends code{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.top{color:var(--soft);font-size:14px;border-bottom:1px solid var(--line);margin-top:14px}
+.bars{display:flex;height:150px;border-bottom:1px solid var(--soft)}
+.bars>div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;padding-inline:clamp(0px,8%,3px)}
+.bars>div:hover{background:var(--lane)}
+.bars i,.key i,.long i{display:block;background:var(--run)}
+.bars i{border-radius:3px 3px 0 0;min-height:3px}.bars i+i{border-radius:0}
+i.blocked{background:repeating-linear-gradient(45deg,var(--stop) 0 3px,var(--bg) 3px 5px);border:1px solid var(--stop)}
+.bars i.blocked{margin-bottom:2px}
+.ends{display:flex;justify-content:space-between;gap:12px;color:var(--soft);font-size:14px;padding-top:6px;min-height:2em}
+.key{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;margin-top:8px}
+.key span{display:flex;gap:7px;align-items:center}.key i{width:14px;height:14px}
+.long{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 6.5em;gap:12px;align-items:center;margin-top:10px}
+.long i{height:26px;min-width:3px;border-radius:0 4px 4px 0}.long i.you{background:var(--you)}.long b{font-size:19px}
+.scroll{max-height:340px;overflow:auto;margin-top:8px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+summary::before{content:"\25B8";margin-right:8px}[open]>summary::before{content:"\25BE"}
+table{border-collapse:collapse;font-size:15px}
+th,td{text-align:right;padding:6px 14px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th:first-child,td:first-child{text-align:left;padding-left:0;white-space:nowrap}
 footer{color:var(--soft);font-size:14px;padding-block:16px 28px}
 dialog{width:min(760px,calc(100vw - 24px));max-height:88vh;border:0;border-radius:14px;background:var(--bg);color:var(--ink);padding:22px;box-shadow:0 20px 60px #0007}
 dialog::backdrop{background:#0009}
@@ -70,7 +99,8 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 #said{background:var(--ink);color:var(--bg);padding:12px max(2.5vw,16px)}
 #said:empty,#did:empty{display:none}
 #did{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:12px 18px;width:max-content;max-width:calc(100vw - 32px)}
-@media(max-width:1000px){#board{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
+@media(max-width:1000px){#board,#trends{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
+@media(max-width:520px){.long{grid-template-columns:minmax(0,1fr) 6.5em}.long span{grid-column:1/-1;margin-bottom:-8px}th,td{padding-inline:8px}}
 </style>
 </head>
 <body>
@@ -79,12 +109,17 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 <h1>Factory monitor</h1>
 <ul id="loops" aria-label="Loops"></ul>
 <div class="bar">
+<div id="views" role="group" aria-label="What to show"></div>
+<div id="period" hidden><label for="days">Look back</label><select id="days"><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option></select></div>
 <form id="add" hidden><label for="num">Put an issue on the loop</label><input id="num" inputmode="numeric" placeholder="#47" autocomplete="off"><label for="into" id="intolabel">in</label><select id="into"></select><button>Show it first</button></form>
 <div id="filter" hidden><label for="repo">Show</label><select id="repo"><option value="">All repos</option></select></div>
 </div>
 </header>
-<main id="board"></main>
-<footer>Choose a card for its plan, tests and review. Nothing changes until you say yes to a message that says what will.</footer>
+<main>
+<div id="board"></div>
+<div id="trends" hidden></div>
+</main>
+<footer id="boardfoot">Choose a card for its plan, tests and review. Nothing changes until you say yes to a message that says what will.</footer>
 <dialog id="box" aria-labelledby="boxtitle"></dialog>
 <div id="did" role="status"></div>
 <script nonce="__NONCE__">
@@ -106,7 +141,11 @@ if (location.hash.length > 1) {
   history.replaceState(null, "", "/");
 }
 const KEY = sessionStorage.getItem("monitor-key") || "";
+// Each view: its name, its own controls and footer, and what it reads when it's opened and once a minute after.
+const VIEWS = [["board", "Board", ["filter", "add", "boardfoot"]], ["trends", "Trends", ["period"], () => trends()]];
+const TRENDS_EVERY = 60000;
 const narrow = matchMedia("(max-width:1000px)");
+let view = sessionStorage.getItem("monitor-view"), trendsAt = 0, asking = 0;
 let last = "", state = null, timer = 0, clearing = 0, opened = null;
 
 async function get(path, body) {
@@ -184,14 +223,139 @@ function options(select, repos, chosen, first) {
 }
 function repos() {
   const labelled = state.repos.filter(repo => repo.labels);
-  $("add").hidden = !labelled.length;
+  $("add").hidden = view !== "board" || !labelled.length;
   $("into").hidden = $("intolabel").hidden = !many();
   if ([...$("into").options].map(o => o.value).join("\n") !== labelled.map(repo => repo.key).join("\n"))
     options($("into"), labelled, $("into").value, []);
   const chosen = $("repo").value, had = [...$("repo").options].slice(1).map(o => o.value + o.text).join("\n");
-  $("filter").hidden = !many();
+  $("filter").hidden = view !== "board" || !many();
   if (had === state.repos.map(repo => repo.key + repo.name).join("\n")) return;
   options($("repo"), state.repos, chosen, [$("repo").options[0]]);
+}
+
+// Trends: the figures come worked out from monitor.py, and one it leaves out isn't shown.
+const howMany = (n, one) => n.toLocaleString() + " " + one + (n === 1 ? "" : "s");
+const money = n => "$" + n.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const dated = (day, form) => {  // from its parts: as text, a browser takes it for midnight in London
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, form || {month: "short", day: "numeric"});
+};
+const lasted = minutes => {
+  const [n, one] = minutes < 1 ? [0] : minutes < 60 ? [Math.round(minutes), "minute"]
+    : minutes < 2880 ? [Math.round(minutes / 6) / 10, "hour"] : [Math.round(minutes / 144) / 10, "day"];
+  return n ? howMany(n, one) : "under a minute";
+};
+// A bar for each day. parts are [class, a day's number], the lowest first. Pointing at a day says it in words below.
+function bars(name, each, parts, top, says) {
+  const now = el("span", ""), chart = el("div", "bars"), tallest = Math.max(...each.map(one => parts.reduce((sum, part) => sum + part[1](one), 0)));
+  chart.append(...each.map(one => {
+    const col = el("div", "");
+    for (const [cls, number] of [...parts].reverse()) {
+      const bar = el("i", cls);
+      bar.style.height = 100 * number(one) / tallest + "%";
+      if (number(one)) col.append(bar);
+    }
+    col.onpointerenter = () => now.textContent = dated(one.day) + ": " + says(one);
+    return col;
+  }));
+  chart.onpointerleave = () => now.textContent = "";
+  chart.setAttribute("role", "img");
+  chart.setAttribute("aria-label", name + " The numbers are in the table below.");
+  return [el("p", "top", top(tallest)), chart, el("div", "ends", el("span", "", dated(each[0].day)), now,
+    el("span", "", each.length > 1 ? "Today" : ""))];
+}
+const block = (cls, title, ...kids) => el("section", cls, el("h2", "", title), ...kids.filter(Boolean));
+const note = text => text ? el("p", "meta", text) : null;
+
+function usual(found) {
+  const {worked, waited, of, needs} = found.usual_minutes;
+  if (worked === null) return block("wide", "Not enough yet to say how long work usually takes",
+    note("That takes " + needs + " pull requests merged or closed in these days, with the run that opened them in the history. There " + (of === 1 ? "is " : "are ") + of + " so far."));
+  const most = Math.max(worked, waited, 1), row = (name, cls, minutes) => {
+    const bar = el("i", cls);
+    bar.style.width = 100 * minutes / most + "%";
+    return el("div", "long", el("span", "", name), bar, el("b", "", lasted(minutes)));
+  };
+  return block("wide", waited > worked ? "Pull requests wait for a person longer than the loop works on them"
+    : "The loop works on an issue for longer than its pull request waits for a person",
+    note("The middle one of " + of + " pull requests merged or closed: half took less, half took more."),
+    row("The loop working on it", "", worked), row("Waiting for a person", "you", waited));
+}
+function finished(found) {
+  const {merged, blocked, closed} = found.finished, {passed, of} = found.first_round;
+  const title = howMany(merged, "pull request") + " merged, " + (blocked ? "and issues blocked " + howMany(blocked, "time") : "nothing blocked");
+  const swatch = (cls, text) => el("span", "", el("i", cls), text);
+  return block("", title,
+    note((of ? passed + " of " + howMany(of, "run") + " passed the tests and the review in the first round." : "")
+      + (closed ? " " + howMany(closed, "pull request") + (closed === 1 ? " was" : " were") + " closed without merging." : "")),
+    ...(merged + blocked ? [...bars(title + ".", found.each, [["", one => one.merged], ["blocked", one => one.blocked]],
+      most => "Most in a day: " + most, one => one.merged + " merged, " + one.blocked + " blocked"),
+      el("div", "key", swatch("", "Merged"), swatch("blocked", "Blocked"))] : []));
+}
+function spent(found) {
+  const {cost, ended, uncosted, each_merge} = found.spent;
+  if (cost === null) return block("", "No cost to show", note(ended ? "None of the " + howMany(ended, "run") + " reported what it cost."
+    : "No issue ended in these days."));
+  const title = money(cost) + " spent" + (each_merge === null ? "" : ", about " + money(each_merge) + (found.finished.merged === 1 ? " for the one merge" : " for each of " + found.finished.merged + " merges"));
+  return block("", title, note((each_merge === null ? "Nothing was merged in these days. " : "Every run is in that, blocked ones too. ")
+    + (uncosted ? uncosted + " of " + howMany(ended, "run") + " reported no cost, so the real figure is higher."
+      : ended === 1 ? "The one run reported its cost." : "All " + ended + " runs reported their cost.")),
+    ...(cost ? bars(title + ".", found.each, [["", one => one.cost]], most => "Most in a day: " + money(most),
+      one => money(one.cost) + (one.uncosted ? ", and " + one.uncosted + " with no cost reported" : "")) : []));
+}
+function numbers(found) {
+  const cells = (tag, ...texts) => el("tr", "", ...texts.map(text => el(tag, "", String(text))));
+  const head = cells("th", "Day", "Merged", "Blocked", "Spent", "No cost reported");
+  for (const th of head.children) th.scope = "col";
+  const box = el("div", "scroll", el("table", "", el("thead", "", head), el("tbody", "", ...[...found.each].reverse().map(one =>
+    cells("td", dated(one.day, {weekday: "short", month: "short", day: "numeric"}), one.merged, one.blocked, money(one.cost), one.uncosted)))));
+  box.tabIndex = 0;  // so the keyboard can scroll it
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", "Each day's numbers");
+  const made = el("details", "wide", el("summary", "", "Each day's numbers"), box);
+  made.open = Boolean(document.querySelector("#trends details[open]"));
+  return made;
+}
+function drawTrends(found) {
+  const old = found.unread ? note(howMany(found.unread, "line") + " of the history couldn't be read, so " + (found.unread === 1 ? "it isn't" : "they aren't") + " counted.") : null;
+  if (!found.starts) return $("trends").replaceChildren(el("div", "wide", ...(found.shut
+    ? [el("h2", "", "The history can't be read"), note("It's in .loop/history.jsonl. It has to be an ordinary file that you can open.")]
+    : [el("h2", "", "No history yet"), el("p", "", "It starts with the first issue that ends after you turn on two hooks. Type ",
+      el("code", "", "./factory hooks on monitor"), ", then stop the loop and start it again. Nothing can fill in what came before.")]), old));
+  const starts = dated(found.starts, {month: "long", day: "numeric", year: "numeric"}), short = found.each.length < found.days;
+  $("trends").replaceChildren(el("div", "wide", el("p", "", short ? "The history starts on " + starts + ", so this covers " + howMany(found.each.length, "day") + ", not " + found.days + "."
+    : "The last " + found.days + " days. The history starts on " + starts + "."), old),
+    usual(found), finished(found), spent(found), numbers(found));
+}
+async function trends() {
+  const mine = ++asking, focused = document.activeElement;
+  trendsAt = Date.now();
+  try {
+    const found = await get("/api/trends?days=" + $("days").value);
+    if (mine !== asking) return;  // another choice was made while this one was read
+    const inside = $("trends").contains(focused) && (focused.tagName === "SUMMARY" ? "summary" : ".scroll");
+    const top = ($("trends").querySelector(".scroll") || {}).scrollTop;
+    drawTrends(found);
+    if (top) $("trends").querySelector(".scroll").scrollTop = top;
+    if (inside && $("trends").querySelector(inside)) $("trends").querySelector(inside).focus({preventScroll: true});
+  } catch (err) {
+    if (mine === asking) $("trends").replaceChildren(el("p", "wide", "The history couldn't be read. " + (err.answered ? err.message : "")));
+  }
+}
+function show(which) {
+  view = VIEWS.some(one => one[0] === which) ? which : VIEWS[0][0];
+  sessionStorage.setItem("monitor-view", view);
+  $("views").replaceChildren(...VIEWS.map(([key, name]) => {
+    const made = button(name, "", () => { show(key); $("views").querySelector("[aria-pressed=true]").focus(); });
+    made.setAttribute("aria-pressed", key === view);
+    return made;
+  }));
+  for (const [key, , own, open] of VIEWS) {
+    for (const part of [key, ...own]) $(part).hidden = key !== view;
+    if (key === view && open) open();
+  }
+  if (state) repos();
+  else $("add").hidden = $("filter").hidden = true;  // until it knows whether either has a use
 }
 
 const link = (href, text, cls) => {
@@ -299,6 +463,7 @@ async function look() {
   } catch (err) {
     say(err.answered ? err.message : "This page has lost the monitor, so what it shows is old. Run ./factory monitor again.");
   }
+  if (view === "trends" && Date.now() - trendsAt > TRENDS_EVERY) trends();
   clearTimeout(timer);
   timer = setTimeout(look, EVERY);
 }
@@ -306,6 +471,7 @@ $("repo").onchange = () => {
   if ([...$("into").options].some(o => o.value === $("repo").value)) $("into").value = $("repo").value;
   draw();
 };
+$("days").onchange = trends;
 $("add").onsubmit = event => {
   event.preventDefault();
   const number = /^\s*#?([1-9]\d{0,9})\s*$/.exec($("num").value);
@@ -316,6 +482,7 @@ $("add").onsubmit = event => {
 narrow.addEventListener("change", () => state && draw());
 document.addEventListener("visibilitychange", look);
 addEventListener("hashchange", () => location.reload());  // a new start's address, pasted into this tab
+show(view);
 look();
 </script>
 </body>

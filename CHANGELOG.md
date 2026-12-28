@@ -2,6 +2,18 @@
 
 Newest first.
 
+## 2026-12-27 · monitor: Trends
+
+The `monitor` page has a second view. **Trends** shows what the loop finished over the
+last 14, 30 or 90 days: pull requests merged and runs blocked each day, what they cost,
+how many passed in the first round, and how long the loop worked beside how long pull
+requests waited for a person. Each figure says how many it rests on, and there's a
+table of each day's numbers.
+
+**Do:** run `./factory update monitor`. If you haven't turned the history on, run
+`./factory hooks on monitor`, then stop the loop and start it again. Trends starts
+from that day.
+
 ## 2026-12-26 · monitor: see what the loop is doing, and run it, on a page
 
 A new extension. `./factory monitor` opens a page on your own machine with a column
