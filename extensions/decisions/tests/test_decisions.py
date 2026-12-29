@@ -886,9 +886,8 @@ class Models(Case):
         """And the ones still working are ended, with what they started."""
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("decisions.py", "loop.py", "hooks.py", "sessions.py", "logs.py"):
-            if (ROOT / "scripts" / name).exists():
-                (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+        for path in (ROOT / "scripts").glob("*.py"):  # whatever loop.py is split into, this has it
+            (scripts / path.name).write_bytes(path.read_bytes())
         shutil.copytree(str(ROOT / "scripts" / "adapters"), str(scripts / "adapters"))
         alive = self.root / "alive"
         slow = self.root / "slow.sh"
