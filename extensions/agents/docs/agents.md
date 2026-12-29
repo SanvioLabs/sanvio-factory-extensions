@@ -6,7 +6,7 @@ OpenCode, GitHub Copilot CLI, Goose and Kiro, with each one held to the issue's
 checkout. It also lets a model on your own machine do the planning and reviewing,
 so a factory can run with no code leaving it.
 
-It needs a factory on 2027.02.
+It needs a factory on 2027.01.
 
 ## Set it up
 

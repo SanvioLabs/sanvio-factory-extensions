@@ -7,15 +7,22 @@
     ./factory evals review --save before.json           # then change something, and
     ./factory evals review --baseline before.json       # see which cases came out differently
     ./factory evals keep 34 --verdict FIX --name missed-null-check     # make a case of issue 34's last review
+    ./factory evals security                            # the same for the security-review extension's reviewer
 
 A case is a folder: case.json, plan.md, diff.patch and, unless no tests ran, test-output.txt, named as the loop
 names them in .loop/issue-N/. case.json holds "verdict", PASS or FIX, the right answer; "tests_exit", the tests'
 exit code, or null when none ran; and, if you like, "must_mention", a list where each entry is the words, any one of
 which the review has to use, and "why", for people. A folder called files/ in it is put where the reviewer starts.
 
+A security case holds case.json, files/, which is the change, each file new, and, if you like, ticket.md. "verdict"
+is READY or NOT-READY, or null when either will do; "lines" maps a file to the lines, such as "27" or "30-34", that
+the report has to name.
+
 Cases come from examples/evals/review/, which this extension brings, and evals/review/, which is yours, or from
---cases. Each run is a fresh session of loop.json's reader_agent, sent the prompt scripts/loop.py builds, in a
-temporary folder that holds the factory's AGENTS.md and CLAUDE.md. What it said is kept under .sanvio/evals/.
+--cases; security ones from examples/evals/security/, which security-review brings, and evals/security/. Each run is
+a fresh session of loop.json's reader_agent, sent the prompt scripts/loop.py builds, or of security_agent, sent the
+one scripts/security.py builds, in a temporary folder that holds what the case brings. What it said is kept under
+.sanvio/evals/.
 
 Exits 0 when no case was wrong in every run, 1 when one was, 2 when nothing could be run or no session answered.
 Standard library only, Python 3.9+. docs/evals.md has more.
@@ -40,6 +47,8 @@ import loop  # noqa: E402 (the factory's own: its prompt, its verdict line and i
 TYPED = "./factory evals" if (ROOT / "factory").is_file() else "python3 scripts/evals.py"
 SHIPPED, OURS = "examples/evals/review", "evals/review"
 KEYS = {"verdict", "tests_exit", "must_mention", "why"}
+SECURITY_KEYS = {"verdict", "lines", "must_mention", "why"}
+SPAN = re.compile(r"(\d+)(?:-(\d+))?")
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,59}")
 RIGHT, MISSED, ALARM, REASON, SILENT = "right", "missed", "false alarm", "wrong reason", "no answer"
 
@@ -85,9 +94,43 @@ def load_case(folder):
     return case
 
 
-def load_cases(folder=None, only=(), root=ROOT):
+def load_security_case(folder):
+    """One case for the security reviewer, or Refused naming it."""
+    where = "case {}".format(folder.name)
+    try:
+        found = json.loads(text_of(folder / "case.json"))
+    except ValueError as err:
+        raise Refused("{}: case.json isn't JSON: {}".format(where, err))
+    if not isinstance(found, dict) or set(found) - SECURITY_KEYS or "verdict" not in found:
+        raise Refused("{}: case.json needs verdict, and may hold only {}".format(where, ", ".join(sorted(SECURITY_KEYS))))
+    lines, words = found.get("lines", {}), found.get("must_mention", [])
+    if found["verdict"] not in ("READY", "NOT-READY", None):
+        raise Refused("{}: verdict must be READY, NOT-READY, or null when either will do".format(where))
+    files = {path.relative_to(folder / "files").as_posix(): text_of(path)
+             for path in sorted((folder / "files").rglob("*")) if path.is_file() and path.name != ".DS_Store"}
+    if not files:
+        raise Refused("{}: files/ holds nothing to review".format(where))
+    if not isinstance(lines, dict) or not all(
+            name in files and isinstance(spans, list) and spans
+            and all(isinstance(span, str) and SPAN.fullmatch(span) for span in spans) for name, spans in lines.items()):
+        raise Refused('{}: lines must map a file in files/ to a list such as ["27", "30-34"]'.format(where))
+    if not isinstance(words, list) or not all(
+            isinstance(any_of, list) and any_of and all(isinstance(w, str) and w.strip() for w in any_of) for any_of in words):
+        raise Refused('{}: must_mention must be a list of lists of words, such as [["deleted", "removed"]]'.format(where))
+    if found["verdict"] is None and not lines and not words:
+        raise Refused("{}: with either verdict right, it needs lines or must_mention, or nothing could be wrong".format(where))
+    case = {"name": folder.name, "folder": folder, "verdict": found["verdict"], "lines": lines, "must_mention": words,
+            "files": files, "ticket": text_of(folder / "ticket.md") if (folder / "ticket.md").exists() else ""}
+    asked = json.dumps([case[key] for key in ("verdict", "lines", "must_mention", "files", "ticket")], sort_keys=True)
+    case["hash"] = hashlib.sha256(asked.encode("utf-8")).hexdigest()[:12]
+    return case
+
+
+def load_cases(folder=None, only=(), root=ROOT, kind=None):
     """Every case, all of them sound: one that isn't stops the rest, so nothing is spent on half a set."""
-    folders = [Path(folder)] if folder else [Path(root) / SHIPPED, Path(root) / OURS]
+    kind = kind or REVIEW
+    load_case = kind.load
+    folders = [Path(folder)] if folder else [Path(root) / place for place in kind.places]
     if folder and not folders[0].is_dir():
         raise Refused("{} isn't a folder".format(folder))
     cases = [load_case(one) for place in folders if place.is_dir()
@@ -153,6 +196,64 @@ def run_case(case, command, timeout, root=ROOT):
     return judge(case, code, said), said, cost
 
 
+def security_module():
+    """The security-review extension's own script: its prompt and how it reads a verdict are what's tested."""
+    try:
+        import security
+    except ImportError:
+        raise Refused("the security reviewer isn't here. Add it first: ./factory add security-review")
+    return security
+
+
+def judge_security(case, code, said):
+    """As judge, for a report: the right verdict isn't enough if it never names the lines that are wrong."""
+    ready, _ = security_module().read(said) if code == 0 else (None, None)
+    if ready is None:
+        return SILENT
+    if case["verdict"] is not None and ready != (case["verdict"] == "READY"):
+        return MISSED if case["verdict"] == "NOT-READY" else ALARM
+    for name, spans in case["lines"].items():
+        # The whole path or only the file's name, then the lines: src/work.ts:27, `work.ts:30-34`.
+        cited = [(int(a), int(b or a)) for a, b in re.findall(
+            r"(?<![\w-]){}`?:(\d+)(?:-(\d+))?".format(re.escape(name.rsplit("/", 1)[-1])), said)]
+        wanted = [(int(a), int(b or a)) for a, b in (SPAN.fullmatch(span).groups() for span in spans)]
+        if not all(any(first <= last_wanted and first_wanted <= last for first, last in cited)
+                   for first_wanted, last_wanted in wanted):
+            return REASON
+    low = said.lower()
+    return RIGHT if all(any(word.lower() in low for word in any_of) for any_of in case["must_mention"]) else REASON
+
+
+def new_files(files):
+    """A diff that adds each file, as git writes one."""
+    out = []
+    for name, text in files.items():
+        lines = text.splitlines()
+        out.append("diff --git a/{0} b/{0}\nnew file mode 100644\n--- /dev/null\n+++ b/{0}\n@@ -0,0 +1,{1} @@\n{2}\n".format(
+            name, len(lines), "\n".join("+" + line for line in lines)))
+    return "".join(out)
+
+
+def run_security_case(case, command, timeout, root=ROOT):
+    prompt = security_module().prompt(list(case["files"]), new_files(case["files"]), ticket=case["ticket"], root=root)
+    with tempfile.TemporaryDirectory(prefix="checkout-") as tmp:
+        shutil.copytree(str(case["folder"] / "files"), tmp, dirs_exist_ok=True)
+        code, said, cost = session(command, prompt, tmp, timeout)
+    return judge_security(case, code, said), said, cost
+
+
+class Kind:
+    """One reviewer that can be tested: its cases, how a case is run, its two verdicts, and the agent it uses."""
+
+    def __init__(self, places, load, run, good, bad, agent):
+        self.places, self.load, self.run, self.good, self.bad, self.agent = places, load, run, good, bad, agent
+
+
+REVIEW = Kind((SHIPPED, OURS), load_case, run_case, "PASS", "FIX", lambda cfg: cfg["reader_agent"])
+SECURITY = Kind(("examples/evals/security", "evals/security"), load_security_case, run_security_case, "READY", "NOT-READY",
+                lambda cfg: cfg.get("security_agent") or cfg["reader_agent"])
+
+
 def said_yes(question):
     if not sys.stdin or not sys.stdin.isatty():
         return False
@@ -179,15 +280,15 @@ def line_of(name, verdict, results, width):
     else:
         what = ", ".join("{} in {} of {}".format(kind, counts[kind], len(results))
                          for kind in (MISSED, ALARM, REASON, SILENT) if counts[kind])
-    return "{:<{}}  should {:<4}  {}".format(name, width, verdict, what)
+    return "{:<{}}  should {:<4}  {}".format(name, width, verdict or "EITHER", what)
 
 
-def totals(rows):
+def totals(rows, good="PASS", bad="FIX"):
     """The two ways to be wrong, counted apart, over the runs that answered."""
     answered = {want: [r for row in rows for r in row["results"] if row["verdict"] == want and r != SILENT]
-                for want in ("PASS", "FIX")}
+                for want in (good, bad)}
     return "Missed bad work: {} of {} runs.  Stopped good work: {} of {} runs.".format(
-        answered["FIX"].count(MISSED), len(answered["FIX"]), answered["PASS"].count(ALARM), len(answered["PASS"]))
+        answered[bad].count(MISSED), len(answered[bad]), answered[good].count(ALARM), len(answered[good]))
 
 
 def cost_line(costs):
@@ -236,10 +337,13 @@ def read_saved(path):
         raise Refused("{} isn't a run saved with --save".format(path))
 
 
-def review(cases_in=None, only=(), runs=2, agent=None, save=None, baseline=None, yes=False, root=ROOT, out=print):
-    cfg = loop.load_config(root)
-    agent = agent or cfg["reader_agent"]
-    cases, before = load_cases(cases_in, only, root), read_saved(baseline) if baseline else None
+def review(cases_in=None, only=(), runs=2, agent=None, save=None, baseline=None, yes=False, root=ROOT, out=print,
+           kind=None):
+    kind, cfg = kind or REVIEW, loop.load_config(root)
+    if kind is SECURITY:
+        security_module()
+    agent = agent or kind.agent(cfg)
+    cases, before = load_cases(cases_in, only, root, kind), read_saved(baseline) if baseline else None
     command = loop.with_json(loop.split_command(agent))
     if save and not Path(save).resolve().parent.is_dir():
         raise Refused("{} is in a folder that doesn't exist".format(save))
@@ -256,14 +360,14 @@ def review(cases_in=None, only=(), runs=2, agent=None, save=None, baseline=None,
     for case in cases:
         results = []
         for number in range(1, runs + 1):
-            result, said, cost = run_case(case, command, cfg["agent_timeout"], root)
+            result, said, cost = kind.run(case, command, cfg["agent_timeout"], root)
             results.append(result)
             costs.append(cost)
             (kept / "{}-{}.txt".format(case["name"], number)).write_text(
                 "{}\n\n{}\n".format(result, said), encoding="utf-8")
         rows.append({"name": case["name"], "verdict": case["verdict"], "hash": case["hash"], "results": results})
         out(line_of(case["name"], case["verdict"], results, width))
-    out("\n{}\n{}\nWhat each session said: {}".format(totals(rows), cost_line(costs), kept))
+    out("\n{}\n{}\nWhat each session said: {}".format(totals(rows, kind.good, kind.bad), cost_line(costs), kept))
     now = {"v": 1, "when": datetime.now().isoformat(timespec="seconds"), "agent": agent, "commit": commit_of(root),
            "runs": runs, "cost_usd": round(sum(costs), 4) if None not in costs else None,
            "cases": {row["name"]: {key: row[key] for key in ("verdict", "hash", "results")} for row in rows}}
@@ -347,14 +451,15 @@ def main(argv=None, root=ROOT):
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list", help="the cases, each checked. Spends nothing")
     p.add_argument("--cases", metavar="FOLDER", help="read cases from here instead")
-    p = sub.add_parser("review", help="run the loop's reviewer on every case, after a yes")
-    p.add_argument("names", nargs="*", metavar="CASE", help="these cases only")
-    p.add_argument("--cases", metavar="FOLDER", help="read cases from here instead")
-    p.add_argument("--runs", type=int, default=2, help="how many times each (default: 2)")
-    p.add_argument("--agent", help="the command to test, instead of loop.json's reader_agent")
-    p.add_argument("--save", metavar="FILE", help="write the results, to compare with later")
-    p.add_argument("--baseline", metavar="FILE", help="compare with results saved earlier")
-    p.add_argument("--yes", action="store_true", help="a person has agreed to the cost")
+    for name, whose, runs_by_default in (("review", "loop's reviewer", 2), ("security", "security reviewer", 1)):
+        p = sub.add_parser(name, help="run the {} on every case, after a yes".format(whose))
+        p.add_argument("names", nargs="*", metavar="CASE", help="these cases only")
+        p.add_argument("--cases", metavar="FOLDER", help="read cases from here instead")
+        p.add_argument("--runs", type=int, default=runs_by_default, help="how many times each (default: %(default)s)")
+        p.add_argument("--agent", help="the command to test, instead of the one in loop.json")
+        p.add_argument("--save", metavar="FILE", help="write the results, to compare with later")
+        p.add_argument("--baseline", metavar="FILE", help="compare with results saved earlier")
+        p.add_argument("--yes", action="store_true", help="a person has agreed to the cost")
     p = sub.add_parser("keep", help="make a case of the loop's last review of an issue")
     p.add_argument("issue", type=int)
     p.add_argument("--verdict", required=True, choices=("PASS", "FIX"), help="what the right answer was")
@@ -375,7 +480,8 @@ def main(argv=None, root=ROOT):
         else:
             if args.runs < 1:
                 raise Refused("--runs must be 1 or more")
-            return review(args.cases, args.names, args.runs, args.agent, args.save, args.baseline, args.yes, root)
+            return review(args.cases, args.names, args.runs, args.agent, args.save, args.baseline, args.yes, root,
+                          kind=SECURITY if args.command == "security" else REVIEW)
     except Refused as why:
         print("Refused: {}".format(why), file=sys.stderr)
         return 2

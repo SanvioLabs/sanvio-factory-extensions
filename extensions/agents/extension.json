@@ -19,7 +19,7 @@
     ]
   },
   "setup": [
-    "Run ./factory agents check <tool> <model>. It prints the line to put in loop.json. This needs a factory on 2027.02",
+    "Run ./factory agents check <tool> <model>. It prints the line to put in loop.json. This needs a factory on 2027.01",
     "Read docs/agents.md for where each tool sends your code"
   ]
 }
