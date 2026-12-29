@@ -29,6 +29,6 @@
   "loop_keys": ["aws_code_review"],
   "setup": [
     "Write what AWS's agents read into a repo: ./factory aws-code-review security --project projects/<name>, and the same with devops (python3 scripts/aws_code_review.py in a factory from before 2027.01)",
-    "To have AWS scan each change before its pull request, set up what docs/aws-code-review.md lists in your AWS account, then run ./factory hooks on aws-code-review. This needs a factory on 2027.02"
+    "To have AWS scan each change before its pull request, set up what docs/aws-code-review.md lists in your AWS account, then run ./factory hooks on aws-code-review. This needs a factory on 2027.01"
   ]
 }

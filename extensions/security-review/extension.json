@@ -27,6 +27,6 @@
   "loop_keys": ["security_agent"],
   "setup": [
     "Try it on a branch: ./factory security review projects/<name> (python3 scripts/security.py review in a factory from before 2027.01). It starts one agent session",
-    "To have the loop do it before every pull request, run ./factory hooks on security-review, then stop the loop and start it again. This needs a factory on 2027.02"
+    "To have the loop do it before every pull request, run ./factory hooks on security-review, then stop the loop and start it again. This needs a factory on 2027.01"
   ]
 }

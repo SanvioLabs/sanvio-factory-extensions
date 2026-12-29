@@ -30,6 +30,6 @@
   "loop_keys": ["findings"],
   "setup": [
     "Run your scanner so it writes SARIF, then run ./factory findings read <report> --in projects/<name> (python3 scripts/findings.py read in a factory from before 2027.01) and ask your agent to work through the findings",
-    "To have the loop scan again before each fix's pull request, add your scan command to loop.json as docs/findings.md shows, run ./factory hooks on findings (before 2027.02, add the hook by hand), then stop the loop and start it again"
+    "To have the loop scan again before each fix's pull request, add your scan command to loop.json as docs/findings.md shows, run ./factory hooks on findings (before 2027.01, add the hook by hand), then stop the loop and start it again"
   ]
 }

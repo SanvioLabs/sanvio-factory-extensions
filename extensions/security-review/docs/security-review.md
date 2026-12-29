@@ -8,7 +8,7 @@ attack for anything it calls serious.
 ## In the loop
 
 ```bash
-./factory hooks on security-review     # shows what will run and asks. Needs a factory on 2027.02
+./factory hooks on security-review     # shows what will run and asks. Needs a factory on 2027.01
 ```
 
 Then stop the loop and start it again. From then on, once a round's tests and

@@ -130,7 +130,7 @@ already knows on this machine. No key goes in this file. To leave a repo out, gi
 ```bash
 ./factory aws-code-review scan projects/app --dry-run   # checks the sign-in and the code review
 ./factory hooks on security-review                      # if it isn't on: it's cheaper, so it goes first
-./factory hooks on aws-code-review                      # needs a factory on 2027.02
+./factory hooks on aws-code-review                      # needs a factory on 2027.01
 ```
 
 The dry run uploads nothing, so it can't tell whether the sign-in may upload and delete.
