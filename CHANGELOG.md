@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-29 · agents: build with OpenCode, Goose, Copilot CLI or Kiro
+
+A new extension. One line in `loop.json` has the loop build with another coding
+agent, or with a model on your own machine, and plan and review with one too.
+`./factory agents check <tool> <model>` prints the line. Each tool is held to the
+issue's checkout, and nothing is said to work that hasn't built an issue here.
+
+**Do:** nothing. It needs a factory on 2027.01.
+
 ## 2026-12-29 · aws-code-review: AWS's review agents on your rules
 
 A new extension, for teams that use the AWS Security Agent or the AWS DevOps Agent.
