@@ -6,7 +6,7 @@
     ./factory replies show 34       # read what it prepared: the change and every reply
     ./factory replies send 34       # push the change and post the replies
     ./factory replies run           # every pull request with something new, for running unattended
-    ./factory mode review-replies   # how much of that it does without you, from 2027.02
+    ./factory mode review-replies   # how much of that it does without you, from 2027.01
 
 For each pull request, an agent makes the changes the comments ask for in the issue's own checkout and drafts a reply
 to each. This script then runs your tests, and a second agent, which never edits, checks the change and the replies
@@ -35,7 +35,7 @@ import adapters  # noqa: E402
 try:
     import modes  # noqa: E402
 except ImportError:
-    modes = None  # a factory from before 2027.02
+    modes = None  # a factory from before 2027.01
 
 BRANCH = re.compile(r"^loop/issue-(\d+)$")
 LOGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")

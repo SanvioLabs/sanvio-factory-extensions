@@ -2,7 +2,7 @@
 
 Newest first.
 
-## 2026-12-24 · aws-well-architected-review: how sound is your system on AWS?
+## 2026-12-29 · aws-well-architected-review: how sound is your system on AWS?
 
 A new extension. Ask your agent for a "Well-Architected review" and it goes through
 AWS's 50 questions with you: it reads the infrastructure code, asks what code can't
@@ -13,12 +13,12 @@ hasn't run against a real account yet.
 
 **Do:** nothing. To try it: `./factory add aws-well-architected-review`.
 
-## 2026-12-24 · security-review: read each change as an attacker would
+## 2026-12-29 · security-review: read each change as an attacker would
 
 A new extension. Once a change passes its tests and the loop's own review, a
 second reviewer looks for ways to abuse it. A serious finding, with the attack
 written out, goes back to the builder before the pull request opens. In the loop
-it needs a factory on 2027.02. By hand, `./factory security review projects/<name>`
+it needs a factory on 2027.01. By hand, `./factory security review projects/<name>`
 works in any. It adds an agent session to each round that passes, and
 `max_issue_cost_usd` doesn't count what that costs.
 
@@ -26,10 +26,10 @@ works in any. It adds an agent session to each round that passes, and
 
 **Do:** nothing. To try it: `./factory add security-review`.
 
-## 2026-12-24 · review-replies: choose how much it does without you
+## 2026-12-29 · review-replies: choose how much it does without you
 
 Five modes, set with `./factory mode review-replies <mode>` in a factory on
-2027.02. `ask`, the default, prepares and waits. `warn` sends the plain ones and
+2027.01. `ask`, the default, prepares and waits. `warn` sends the plain ones and
 leaves you the rest, with the reason. `auto` sends everything that passes,
 `report` only lists, and `strict` wants your yes at each step and a second model's
 review. It can now also ask a reviewer what they meant. A hook you added by hand
@@ -37,15 +37,27 @@ does what it did until you set a mode.
 
 **Do:** nothing. To use modes: `./factory update review-replies`.
 
-## 2026-12-24 · Two hooks you can turn on with one command
+## 2026-12-29 · Two hooks you can turn on with one command
 
 `review-replies` and `findings` each offer their hook, so you no longer copy it
 into `loop.json`: `./factory hooks on findings` shows what will run and asks
-first. It needs a factory on 2027.02. An older one works as before, and each
+first. It needs a factory on 2027.01. An older one works as before, and each
 guide still has the entry to add by hand.
 
 **Do:** nothing, if you added the hook by hand. To let the command look after it,
 take yours out of `loop.json` first.
+
+## 2026-12-29 · open-factory: your factory in the open format, and back
+
+A new extension, for the Open Factory Spec's format, 0.2.0.
+`./factory open-factory export <folder>` writes your factory out in it: workers,
+stages, skills and settings. `./factory open-factory import <folder>` brings in a
+factory written in it, or one from Warp Factories, on a branch of its own: the
+skills, and which agent and model build and review. Each writes a report of
+what another tool won't do the same way, or what didn't carry. Neither
+changes your checkout or pushes.
+
+**Do:** `./factory add open-factory`, if you want to move a factory in or out.
 
 ## 2026-12-28 · review-replies has the whole change reviewed
 
