@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "30"
+    ]
+  },
+  "why": "The server fetches any address, those inside its own network included."
+}

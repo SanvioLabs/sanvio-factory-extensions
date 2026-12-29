@@ -400,7 +400,7 @@ def main(argv=None, root=ROOT):
             print("No sessions recorded in the last {} days{}.".format(
                 args.days, "" if args.issue is None and args.repo is None and args.who is None else " for that"))
             if not files(root):
-                print("The loop keeps them from version 2027.02 of the factory on, each time it runs an agent.")
+                print("The loop keeps them from version 2027.01 of the factory on, each time it runs an agent.")
             unread(skipped)
         elif args.csv:
             write_csv(found, models, args.csv, listed)

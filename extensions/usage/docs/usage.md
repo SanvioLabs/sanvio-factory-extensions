@@ -4,7 +4,7 @@ The `usage` extension shows the tokens each of the loop's agent sessions used an
 cost, whichever agent did the work. Codex reports tokens and no dollars, so
 without this its cost can't be seen.
 
-The loop keeps a record of every plan, build and review from version 2027.02 of
+The loop keeps a record of every plan, build and review from version 2027.01 of
 the factory on. This reads those records, for the factory and all its projects.
 It opens no connection, and the records hold no prompt or reply.
 

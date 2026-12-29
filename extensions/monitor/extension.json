@@ -1,0 +1,29 @@
+{
+  "name": "monitor",
+  "description": "A page on your own machine that shows what the loop is doing and what waits on you, and puts issues on the loop, starts it and stops it when you say yes",
+  "commands": {"monitor": {"script": "scripts/monitor.py", "help": "Watch and run the loop, on a page"}},
+  "hooks": {
+    "ended": {"at": "post:issue", "script": "scripts/monitor.py", "args": ["record"], "timeout": 60,
+              "help": "Note each issue that ends in .loop/history.jsonl: how it ended, its rounds, time and cost. No titles or text"},
+    "closed": {"at": "post:pr", "script": "scripts/monitor.py", "args": ["record"], "timeout": 60,
+               "help": "Note when each pull request is merged or closed, in .loop/history.jsonl"}
+  },
+  "files": [
+    {"from": "extensions/monitor/scripts/monitor.py", "to": "scripts/monitor.py"},
+    {"from": "extensions/monitor/scripts/monitor.html", "to": "scripts/monitor.html"},
+    {"from": "extensions/monitor/tests/test_monitor.py", "to": "tests/test_monitor.py"},
+    {"from": "extensions/monitor/docs/monitor.md", "to": "docs/monitor.md"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`monitor.py`](monitor.py) | Serves [`monitor.html`](monitor.html), a page on this machine that shows what the loop is doing and what waits on you, and starts, stops and labels only on a yes. From the `monitor` extension; [`docs/monitor.md`](../docs/monitor.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`monitor.md`](monitor.md) | How to read the page that shows what the loop is doing, and what its buttons do. From the `monitor` extension |"
+    ]
+  },
+  "setup": [
+    "Run ./factory monitor. It opens the page in your browser",
+    "To start keeping a history of what the loop finishes, run ./factory hooks on monitor, then stop the loop and start it again. It can't be filled in later"
+  ]
+}

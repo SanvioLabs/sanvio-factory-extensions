@@ -156,11 +156,13 @@ class Boards:
         self.fake, self.organisation, self.project = fake, organisation, project
         self.items, self.comments, self.fail = {}, {}, {}
         self.edit_denied, self.moved_once = False, set()
+        self.said, self.page_size = {}, 200  # {work item: its comments, as Azure Boards returns them}
         self.states = dict(self.STATES)
         self.pulls, self.policies, self.next_pr = {}, [], 100
         self.project_id, self.repo_id = "p-guid", "r-guid"
         for name, fn in (("wiql", self.wiql), ("work_items", self.work_items), ("work_item", self.work_item),
                          ("update_work_item", self.update), ("add_comment", self.add_comment),
+                         ("comments", self.read_comments),
                          ("type_states", self.type_states), ("repository", self.repository),
                          ("pull_requests", self.pull_requests), ("pull_request", self.pull_request),
                          ("create_pull_request", self.create_pull_request),
@@ -237,6 +239,14 @@ class Boards:
     def add_comment(self, call):
         self.comments.setdefault(int(call["params"]["id"]), []).append(call["body"]["text"])
         return 200, {"id": 1}, {}
+
+    def read_comments(self, call):
+        """The said ones, page_size at a time, each page naming the next as Azure Boards does."""
+        found, at = self.said.get(int(call["params"]["id"]), []), int(call["query"].get("continuationToken", 0))
+        page = {"totalCount": len(found), "comments": found[at:at + self.page_size]}
+        if at + self.page_size < len(found):
+            page["continuationToken"] = str(at + self.page_size)
+        return 200, page, {}
 
     def type_states(self, call):
         states = self.states.get(call["params"]["type"])

@@ -144,7 +144,7 @@ class Report(Case):
         self.assertIn("Skipped 3 lines", said)
 
     def test_report_with_no_records_says_which_version_keeps_them(self):
-        self.assertIn("2027.02", self.say())
+        self.assertIn("2027.01", self.say())
 
     def test_report_csv_has_every_line_and_no_formula(self):
         self.record(model="@big")
@@ -251,7 +251,7 @@ class Compare(Case):
         self.assertIn("nothing to compare", self.say("--compare"))
 
 
-@unittest.skipUnless((ROOT / "scripts" / "adapters" / "cost" / "__init__.py").exists(), "a factory from 2027.02 on")
+@unittest.skipUnless((ROOT / "scripts" / "adapters" / "cost" / "__init__.py").exists(), "a factory from 2027.01 on")
 class Budget(Case):
     def test_the_loops_budget_uses_these_prices(self):
         import adapters

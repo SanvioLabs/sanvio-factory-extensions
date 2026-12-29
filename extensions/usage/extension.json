@@ -22,7 +22,7 @@
   },
   "loop_keys": ["usage", "cost"],
   "setup": [
-    "Run the loop on an issue, then ./factory usage. It needs version 2027.02 of the factory or later, which is the first to keep the records",
+    "Run the loop on an issue, then ./factory usage. It needs version 2027.01 of the factory or later, which is the first to keep the records",
     "To have max_issue_cost_usd count an agent that reports no cost, such as Codex, set \"cost\": \"usage\" in loop.json"
   ]
 }

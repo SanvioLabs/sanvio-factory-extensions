@@ -9,14 +9,20 @@ factory turns on with a pull request and can take out the same way.
 
 | Extension | Does |
 |---|---|
+| [`agents`](extensions/agents/) | Builds with OpenCode, Goose, GitHub Copilot CLI or Kiro in place of Claude Code, each held to the issue's checkout, and plans and reviews with a model on your own machine. [Its guide](extensions/agents/docs/agents.md) has how |
 | [`azure-devops`](extensions/azure-devops/) | Runs your factory's loop on Azure Boards and Azure Repos instead of GitHub, or Azure Boards with code on GitHub. Sign-in is your organisation's own, through `az login`. Epics and features are worked child by child in backlog order, and custom fields can go into the ticket. [Its guide](extensions/azure-devops/docs/azure-devops.md) has how |
+| [`monitor`](extensions/monitor/) | Shows what your factory's loop is doing, on a page on your own machine: a column for each step, and one for what waits on you. You can put an issue on the loop, start it and stop it there. It needs 2027.01. [Its guide](extensions/monitor/docs/monitor.md) has how |
 | [`voice`](extensions/voice/) | Lets you talk to your factory: a page on your own machine that listens, answers out loud, and starts the loop when you say yes. [Its guide](extensions/voice/docs/voice.md) has how |
 | [`discovery`](extensions/discovery/) | Shows a team where the factory could help: reads a repo and wiki pages, asks ten questions, and writes a report with a source for every claim and draft tickets. Run it alone or with someone leading. [Its guide](extensions/discovery/docs/discovery.md) has how |
 | [`pqc`](extensions/pqc/) | Reviews a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography. [Its guide](extensions/pqc/docs/pqc.md) has how |
 | [`evals`](extensions/evals/) | Tests your loop's reviewer: hands it changes whose right answer is known and says which it got wrong, so you can compare two models or check an edit to your rules. [Its guide](extensions/evals/docs/evals.md) has how |
 | [`findings`](extensions/findings/) | Works down a scanner's report, for technical debt or security: picks what's real, drafts a few tickets for the loop, and scans again before a fix's pull request opens. [Its guide](extensions/findings/docs/findings.md) has how |
-| [`usage`](extensions/usage/) | Shows what the loop's agents, and your own sessions once you turn that on, used and about what it cost, by issue, step, agent, model, repo or day, and marks each figure as reported or estimated. Needs version 2027.02 of the factory. [Its guide](extensions/usage/docs/usage.md) has how |
+| [`open-factory`](extensions/open-factory/) | Writes your factory out in the [Open Factory Spec](https://github.com/warpdotdev/open-factory-spec)'s format so another tool can read it, or brings in a factory from there or from Warp Factories, each with a report of what didn't carry. [Its guide](extensions/open-factory/docs/open-factory.md) has how |
+| [`usage`](extensions/usage/) | Shows what the loop's agents, and your own sessions once you turn that on, used and about what it cost, by issue, step, agent, model, repo or day, and marks each figure as reported or estimated. Needs version 2027.01 of the factory. [Its guide](extensions/usage/docs/usage.md) has how |
 | [`projects`](extensions/projects/) | Lets your factory's loop work issues in your other code repos, not only its own: clone a repo into the factory's `projects/` folder and the loop takes its issues, with your factory's rules in every prompt. [Its guide](extensions/projects/docs/projects.md) has how |
+| [`aws-code-review`](extensions/aws-code-review/) | Keeps AWS's own code review agents on your factory's rules, by writing the files they read. Can also have the AWS Security Agent scan each change in your own AWS account before its pull request opens. Needs `security-review`. [Its guide](extensions/aws-code-review/docs/aws-code-review.md) has how |
+| [`aws-well-architected-review`](extensions/aws-well-architected-review/) | Reviews a system on AWS against the Well-Architected Framework: reads the infrastructure code, asks what code can't show, and writes a report with a source for every answer and up to five draft tickets. Can add AWS's own automated review. [Its guide](extensions/aws-well-architected-review/docs/well-architected.md) has how |
+| [`security-review`](extensions/security-review/) | Reads each change the way an attacker would before its pull request opens, and sends what it finds back to be fixed. Also reviews a branch or a whole repo when you ask. [Its guide](extensions/security-review/docs/security-review.md) has how |
 | [`review-replies`](extensions/review-replies/) | Answers review comments on the loop's pull requests: makes the change, drafts each reply, checks both, and sends when you say so. [Its guide](extensions/review-replies/docs/review-replies.md) has how |
 
 The skeleton's other extension, workflows, lives in
@@ -51,8 +57,10 @@ An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
 `examples/` and `tests/`. Nothing about an extension lives outside its folder.
 The `projects/` folder at the root holds only a copy of that extension's
-`extension.json`: a 2026.12 factory looks for it there. Its `commands`
-name what a person types after `./factory`, such as `./factory voice`.
+`extension.json`: a 2026.12 factory looks for it there. An extension's `commands`
+name what a person types after `./factory`, such as `./factory voice`. Its `hooks`
+are the ones it offers the loop, each off until a person turns it on. Its `modes`
+say how much it can do without a person.
 
 ## Tests
 
