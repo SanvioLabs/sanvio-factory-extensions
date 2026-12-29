@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-29 · monitor: see what the loop is doing, on a page
+
+A new extension. `./factory monitor` opens a page on your own machine with a column
+for each step of the loop, and a card for each issue. One column, *Needs you*, holds
+the pull requests to review and the issues that stopped, with why. Choose a card for
+its plan, tests, review and changes. It covers every project when `projects` is on.
+It only looks: it can't change an issue or the loop.
+
+**Do:** it needs a factory on 2027.01. Then `./factory add monitor`, and
+`./factory monitor`.
+
 ## 2026-12-29 · agents: build with OpenCode, Goose, Copilot CLI or Kiro
 
 A new extension. One line in `loop.json` has the loop build with another coding
