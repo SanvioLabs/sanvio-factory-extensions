@@ -2,6 +2,20 @@
 
 Newest first.
 
+## 2026-12-29 · jira: Jira Cloud for the loop
+
+Your factory's loop can take its work from a Jira Cloud project and open its pull
+requests on GitHub. The label `loop-ready` queues a ticket. An epic is worked child
+by child in backlog order, and the fields you name go into the ticket. The loop
+changes its own two labels and comments, and never moves a ticket to another status.
+
+It needs a factory on 2027.01 or later, and refuses to run on an older one, whose
+pull requests would close GitHub's own issue of the same number. It hasn't been
+tried on a live Jira site yet: `docs/jira.md` says what to watch on your first ticket.
+
+**Do:** to turn it on, run `./factory add jira --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/jira`,
+then the setup lines it lists.
+
 ## 2026-12-29 · usage: what your agents used, and about what it cost
 
 A new extension. `./factory usage` adds up the tokens and dollars of the loop's

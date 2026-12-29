@@ -1,0 +1,25 @@
+{
+  "name": "jira",
+  "description": "Jira Cloud as the loop's tracker, with your code on GitHub: labels queue a ticket, epics are worked child by child, and the loop never changes a ticket's status",
+  "files": [
+    {"from": "extensions/jira/scripts/adapters/repo/jira.py", "to": "scripts/adapters/repo/jira.py"},
+    {"from": "extensions/jira/tests/test_jira.py", "to": "tests/test_jira.py"},
+    {"from": "extensions/jira/tests/fake_jira.py", "to": "tests/fake_jira.py"},
+    {"from": "extensions/jira/docs/jira.md", "to": "docs/jira.md"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`adapters/repo/jira.py`](adapters/repo/jira.py) | Jira Cloud as the tracker, for `\"tracker\": \"jira\"` in `loop.json`. From the `jira` extension; [`docs/jira.md`](../docs/jira.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`jira.md`](jira.md) | How to run the loop on a Jira Cloud project: signing in, the labels, epics and subtasks, custom fields. From the `jira` extension |"
+    ]
+  },
+  "loop_keys": ["jira"],
+  "setup": [
+    "Check your factory is on 2027.01 or later: on an older one the extension refuses to run",
+    "Create an Atlassian API token for the account the loop works as, and set JIRA_EMAIL and JIRA_API_TOKEN where the loop starts, never in a file in the repo: docs/jira.md, Signing in",
+    "In loop.json, set \"tracker\" to \"jira\", and \"jira\" to your site's cloud_id and your project's key: docs/jira.md has the shape",
+    "Run ./factory check: it says so if the token doesn't work, or the account can't see the project, edit a ticket or comment"
+  ]
+}
