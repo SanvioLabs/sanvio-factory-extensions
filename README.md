@@ -51,8 +51,9 @@ An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
 `examples/` and `tests/`. Nothing about an extension lives outside its folder.
 The `projects/` folder at the root holds only a copy of that extension's
-`extension.json`: a 2026.12 factory looks for it there. Its `commands`
-name what a person types after `./factory`, such as `./factory voice`.
+`extension.json`: a 2026.12 factory looks for it there. An extension's `commands`
+name what a person types after `./factory`, such as `./factory voice`. Its `hooks`
+are the ones it offers the loop, each off until a person turns it on.
 
 ## Tests
 
