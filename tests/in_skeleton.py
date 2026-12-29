@@ -26,7 +26,7 @@ def command_problems(folder, found, skeleton):
         extensions.check_commands(commands, {item["to"] for item in found["files"]})
     except extensions.Refused as why:
         wrong.append(str(why))
-    if hasattr(extensions, "check_hooks"):  # from 2027.02
+    if hasattr(extensions, "check_hooks"):  # from 2027.01
         try:
             extensions.check_hooks(found.get("hooks", {}), {item["to"] for item in found["files"]})
         except extensions.Refused as why:

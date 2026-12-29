@@ -1,0 +1,3 @@
+title: Round a price
+prompt: Fix the total on an order of three items at 0.335 each.
+successCriteria: The total is 1.01.
