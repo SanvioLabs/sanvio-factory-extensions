@@ -263,7 +263,7 @@ async function look() {
     $("name").textContent = document.title = myName;
     if (mode === "idle") show("idle");
   }
-  $("power").textContent = now.running ? "Running" : "Not running";
+  $("power").textContent = now.running ? "Running" : now.running === null ? "Can't tell" : "Not running";
   $("power").className = now.running ? "on" : "";
   rows($("queue"), now.queue.slice(0, 8).map(q => row(q.number, q.title)), "Nothing");
   const states = {pr: "Pull request ready", blocked: "Blocked", skipped: "Skipped", stopped: "Stopped", interrupted: "Interrupted"};
