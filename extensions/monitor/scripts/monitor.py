@@ -594,7 +594,7 @@ def too_old():
     """Why this factory's core can't run the page, or None."""
     if getattr(loop, "running", None) and hasattr(adapters.repo.Tracker, "item"):
         return None
-    return ("this factory's scripts are older than monitor needs: take the skeleton's 2027.02 or later into your "
+    return ("this factory's scripts are older than monitor needs: take the skeleton's 2027.01 or later into your "
             "factory, then run it again")
 
 

@@ -1,0 +1,7 @@
+description: The usual machine.
+setupCommands:
+  - npm ci
+platform:
+  os: linux
+  linux:
+    dockerImage: node:24
