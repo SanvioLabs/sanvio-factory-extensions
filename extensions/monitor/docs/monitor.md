@@ -10,7 +10,7 @@ from there.
 ./factory monitor --no-open    # prints the address instead
 ```
 
-It needs a factory on 2027.02 or later. Leave the command running while you look,
+It needs a factory on 2027.01 or later. Leave the command running while you look,
 and press Ctrl-C to end it. A loop keeps going either way.
 
 ## What the columns mean

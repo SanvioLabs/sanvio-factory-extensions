@@ -1286,7 +1286,7 @@ class Starting(unittest.TestCase):
         said = io.StringIO()
         with mock.patch.object(loop, "running", None, create=True), contextlib.redirect_stderr(said):
             self.assertEqual(monitor.main(["--no-open"]), 1)
-        self.assertRegex(said.getvalue(), r"^REFUSED .*2027\.02.*\n\Z")
+        self.assertRegex(said.getvalue(), r"^REFUSED .*2027\.01.*\n\Z")
 
 
 if __name__ == "__main__":
