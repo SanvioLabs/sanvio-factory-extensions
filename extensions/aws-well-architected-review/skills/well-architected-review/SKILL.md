@@ -47,6 +47,10 @@ read, ask and judge. You change nothing in their repo or their AWS account.
 8. **Write `summary.md`** in the review's folder: three sentences for someone who
    reads nothing else. The biggest risk, what to do this week, and what nobody
    knows.
+   **If something is open to anyone right now,** such as a database on the
+   internet, add what a person can do by hand today to close it, how to undo
+   that, and what to check first so nothing that needs it breaks. Say it to them
+   too. It never waits behind a ticket.
 9. **Draft tickets,** `ticket-1.md` onwards, five at most, the worst risk first,
    in the shape of
    [`.github/ISSUE_TEMPLATE/loop-task.md`](../../.github/ISSUE_TEMPLATE/loop-task.md).
