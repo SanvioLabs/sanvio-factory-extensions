@@ -19,6 +19,38 @@ you read, it's shown again.
 **Do:** it needs a factory on 2027.02. Then `./factory add monitor`, and
 `./factory monitor`. On Azure DevOps, run `./factory update azure-devops` too.
 
+## 2026-12-28 · review-replies has the whole change reviewed
+
+In a change over 60,000 characters, the agent that checks it was given only the
+end and wasn't told. Now it gets all of it. A change over 100,000 characters is
+thrown away without a review, and the log says so.
+
+**Do:** run `./factory update review-replies`.
+
+## 2026-12-28 · On Windows, azure-devops takes `az` from `PATH` only
+
+Windows can look for a program in the current folder first. The extension now
+runs the `az` on your `PATH`, and never one in the folder the loop is working on.
+
+**Do:** if you run the loop on Windows, run `./factory update azure-devops`.
+
+## 2026-12-27 · Ask a question, or get updates
+
+The repo has GitHub Discussions now: *Q&A* for questions and *Announcements* for
+news. README.md, *Support*, says where to ask, and how to hear about each version
+by email or in your own Slack.
+
+**Do:** nothing.
+
+## 2026-12-26 · voice keeps its page's key to your own account
+
+Opening the browser could show the page's address, with its key, to anyone else
+signed in to the same computer for a moment. The browser now opens a private file
+that leads there, deleted within about a minute. A request that never finishes is
+also let go after 10 seconds.
+
+**Do:** run `./factory update voice`.
+
 ## 2026-12-26 · voice and projects no longer mistake a dead loop for a running one
 
 After a power cut they could say a loop was running when it wasn't, because another
