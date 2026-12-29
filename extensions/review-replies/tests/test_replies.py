@@ -194,6 +194,24 @@ class Preparing(Case):
         self.assertEqual(git(self.tree(), "rev-parse", "HEAD"), self.first)
         self.assertEqual(git(self.tree(), "status", "--porcelain"), "")
 
+    def test_the_reviewer_reads_the_whole_of_a_long_change(self):
+        git(self.root, "config", "color.ui", "always")
+        git(self.root, "config", "diff.external", "echo replaced")
+        self.plays("build", "open('a-first.txt', 'w').write('THE FIRST FILE\\n')\n"
+                            "open('b-long.txt', 'w').write('a line of text\\n' * 5000)\n" + answer(("t1", "fixed", "Done.")))
+        self.assertTrue(self.make().run(34))
+        self.assertGreater(len(self.prompt("check")), 75_000)
+        self.assertIn("\n+THE FIRST FILE\n", self.prompt("check"))
+
+    def test_a_change_too_long_to_review_is_thrown_away_unreviewed(self):
+        self.plays("build", "open('long.txt', 'w').write('a line of text\\n' * 8000)\n" + answer(("t1", "fixed", "Done.")))
+        r = self.make()
+        self.assertFalse(r.run(34))
+        self.assertIsNone(r.saved("ready", 34))
+        self.assertFalse((self.tmp / "check-prompt-0").exists())
+        self.assertEqual(git(self.tree(), "rev-parse", "HEAD"), self.first)
+        self.assertIn("over the 100,000 a review can hold", (r.dir / "loop.log").read_text(encoding="utf-8"))
+
     def test_saying_fixed_without_a_change_is_not_believed(self):
         self.plays("build", answer(("t1", "fixed", "Done.")))
         self.assertFalse(self.make().run(34))
