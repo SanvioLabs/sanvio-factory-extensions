@@ -325,7 +325,7 @@ class InTheLoop(unittest.TestCase):
 class InALoopThatCanSendWorkBack(unittest.TestCase):
     def test_the_hook_on_offer_is_one_the_loop_takes(self):
         if not hasattr(loop, "HOOKS_MAY_FIX"):
-            self.skipTest("this skeleton is from before 2027.02")
+            self.skipTest("this skeleton is from before 2027.01")
         import hooks
         self.assertEqual(hooks.FOUND, security.FOUND)
         self.assertIsNone(loop.hooks_problem({"hooks": [

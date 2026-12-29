@@ -65,7 +65,7 @@ and asks, and it refuses while `loop.json` names no scan:
 ```
 
 Name a scan for every repo you make tickets in: a ticket from any other is
-blocked. In a factory from before 2027.02, add the hook to `loop.json` by hand
+blocked. In a factory from before 2027.01, add the hook to `loop.json` by hand
 instead, with `py -3` for `python3` on Windows if you need it:
 
 ```json
