@@ -26,8 +26,10 @@ import hmac
 import json
 import re
 import secrets
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -144,6 +146,9 @@ def sentence(text):
     return text if not text or text[-1] in ".!?" else text + "."
 
 
+CANT_TELL = "I can't tell whether a loop is running. It may be in a container or on another machine."
+
+
 class Factory:
     """The loop as this page sees and drives it: its files under .loop/, and scripts/loop.py as a command."""
 
@@ -165,7 +170,11 @@ class Factory:
         return {"running": self.running(), "queue": found.get("queue") or [], "issues": found.get("issues") or []}
 
     def running(self):
-        """Whether a loop holds the lock. status.json's own word is stale after a loop is killed outright."""
+        """Whether a loop holds the lock, or None when the core can't tell. status.json's own word is stale after a
+        loop is killed outright. A core from before 2027.01 has no answer, so there it's the PID in the lock, which
+        another program can have after a power cut."""
+        if getattr(loop, "running", None):
+            return loop.running(self.dir)
         try:
             return loop.pid_alive(int((self.dir / "lock").read_text()))
         except (OSError, ValueError):
@@ -286,9 +295,18 @@ class Voice:
 
     # -- the loop ---------------------------------------------------------
 
+    def cant_start(self):
+        """Why no loop may be started now, or None. One that might be running counts: two would work the same issue."""
+        running = self.factory.running()
+        if running is None:
+            return CANT_TELL + " So I won't start one. If you know none is, run {} in a terminal.".format(
+                typed("run", "loop.py run"))
+        return "The loop is already running. " + self.now() if running else None
+
     def offer(self, heard, command, number):
-        if self.factory.running():
-            return self.answer(heard, "The loop is already running. " + self.now())
+        why = self.cant_start()
+        if why:
+            return self.answer(heard, why)
         found, title, why = self.factory.would_take(number)
         if why:
             return self.answer(heard, why)
@@ -303,16 +321,17 @@ class Voice:
         return self.answer(heard, say.format(found, title.rstrip(".")), confirm=True)
 
     def begin(self, args):
-        if self.factory.running():
-            return "The loop is already running. " + self.now()
-        return self.factory.start(*args) or "Started. I'll tell you how it ends."
+        return self.cant_start() or self.factory.start(*args) or "Started. I'll tell you how it ends."
 
     def say_stop(self, _):
-        if not self.factory.running():
+        running = self.factory.running()
+        if running is False:
             return "The loop isn't running."
         now = self.now()
         if not self.factory.stop():
             return "I couldn't ask the loop to stop. Run {} in a terminal.".format(typed("stop", "loop.py stop"))
+        if running is None:
+            return CANT_TELL + " If one is, it stops at its next step."
         return "Stopping at the next step. {} It keeps its label, so the next run would take it again.".format(now) \
             if self.working() else "Stopping at the next step."
 
@@ -330,7 +349,7 @@ class Voice:
         if found["running"]:
             parts = ["The loop is running. " + self.now()]
         else:
-            parts = ["The loop isn't running."]
+            parts = [CANT_TELL if found["running"] is None else "The loop isn't running."]
             if found["issues"]:
                 parts.append("Last: " + about(found["issues"][0]))
         waiting = found["queue"]
@@ -408,6 +427,7 @@ class Voice:
 
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "voice", ""
+    timeout = 10  # seconds a request may take to arrive, so one that never does isn't held open
 
     def log_message(self, *args):
         """Nothing: what a person says isn't written down."""
@@ -483,6 +503,17 @@ class Server(ThreadingHTTPServer):
         return "http://127.0.0.1:{}/#{}".format(self.server_address[1], self.key)
 
 
+def open_browser(address):
+    """Open the page through a file only this account can read, and give back its folder. A command line is there for
+    everyone on this machine to see, and the address has the key in it."""
+    folder = Path(tempfile.mkdtemp(prefix="factory-voice-"))
+    page = folder / "open.html"
+    page.write_text('<!doctype html><meta charset="utf-8"><title>Factory voice</title><script>location.replace({});'
+                    '</script>'.format(json.dumps(address)), encoding="utf-8")
+    webbrowser.open(page.as_uri())
+    return folder
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--ask", metavar="TEXT", help="answer this as text and exit; it starts nothing")
@@ -512,14 +543,20 @@ def main(argv=None):
         return 1
     print("{} is listening at {}\nKeep that address to yourself: it can start the loop. Ctrl-C ends this; a loop it "
           "started keeps going.".format(cfg["name"], server.address()), flush=True)
-    if not args.no_open:
-        webbrowser.open(server.address())
+    folder = None
     try:
+        if not args.no_open:
+            folder = open_browser(server.address())
+            tidy = threading.Timer(60, shutil.rmtree, (folder,), {"ignore_errors": True})  # long after it's been read
+            tidy.daemon = True
+            tidy.start()
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
     return 0
 
 
