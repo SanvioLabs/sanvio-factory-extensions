@@ -264,14 +264,29 @@ class StopAndList(Factory):
         (state / "status.json").write_text(json.dumps({
             "running": False, "queue": [{"number": 12}, {"number": 14}, {"number": 15}],
             "issues": [{"number": 12, "state": "working"}]}))
-        (state / "lock").write_text("4242")
-        with mock.patch.object(loop, "pid_alive", lambda pid: pid == 4242):
-            code, out, _ = self.cli("list")
-        self.assertEqual(code, 0)
-        self.assertEqual(out.strip().splitlines(), ["app: running, on issue #12, 2 waiting"])
+        for found, line in ((True, "app: running, on issue #12, 2 waiting"),
+                            (False, "app: stopped, on no issue, 3 waiting"),
+                            (None, "app: can't tell if it's running, last on issue #12, 2 waiting")):
+            with self.subTest(found=found), mock.patch.object(loop, "running", return_value=found, create=True) as ask:
+                code, out, _ = self.cli("list")
+                self.assertEqual((code, out.strip().splitlines()), (0, [line]))
+                self.assertEqual(ask.call_args[0][0].resolve(), state.resolve())
 
-    def test_list_says_a_loop_that_died_is_stopped(self):
+    @unittest.skipUnless(hasattr(loop, "running"), "a core from before 2027.01")
+    def test_list_says_a_loop_whose_pid_another_program_has_now_is_stopped(self):
+        state = self.factory / ".loop" / "projects" / "app"
+        runner = loop.Loop(self.factory / "projects" / "app", dict(loop.DEFAULTS), state=state)
+        self.assertTrue(runner.take_lock())
+        (state / "status.json").write_text(json.dumps({"running": True, "queue": [], "issues": []}))
+        self.assertIn("app: running", self.cli("list")[1])
+        runner.guard.close()  # as a power cut leaves it: both files there, and nobody holding them
+        self.assertIn("app: stopped", self.cli("list")[1])
+
+    def test_with_an_older_core_list_goes_by_the_locks_pid(self):
         """status.json still says running after a kill or a reboot; the lock's pid says whether it is."""
+        old = mock.patch.object(loop, "running", None, create=True)
+        old.start()
+        self.addCleanup(old.stop)
         state = self.factory / ".loop" / "projects" / "app"
         state.mkdir(parents=True)
         (state / "status.json").write_text(json.dumps({"running": True, "pid": 999999, "queue": [], "issues": []}))
