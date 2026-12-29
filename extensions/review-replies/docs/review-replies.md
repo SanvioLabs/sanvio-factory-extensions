@@ -55,7 +55,7 @@ Each one ends "Written by the factory's agent", so nobody takes it for you.
 
 ## How much it does alone
 
-Set it with `./factory mode review-replies <mode>`, from 2027.02. It starts on `ask`:
+Set it with `./factory mode review-replies <mode>`, from 2027.01. It starts on `ask`:
 
 | Mode | What it does | What you do |
 |---|---|---|
@@ -99,7 +99,7 @@ and on `strict` and `report` it only lists the comments. Start on `ask` or
 `warn`. `.loop/replies/loop.log` shows how often `warn` waited and why, which
 tells you whether it's ready for `auto`.
 
-In a factory from before 2027.02 there are no modes. Add the hook to `loop.json`
+In a factory from before 2027.01 there are no modes. Add the hook to `loop.json`
 by hand, and `--send` makes it push and reply with nobody reading first, guarded
 files included:
 
