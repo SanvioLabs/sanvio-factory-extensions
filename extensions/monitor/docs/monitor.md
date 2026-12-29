@@ -52,6 +52,31 @@ A label starts nothing by itself. When no loop is running, the page says so.
 What a loop you started here prints is in `.loop/monitor-run.txt`, or in
 `.loop/projects/<name>/monitor-run.txt` for a project.
 
+## Keep a history
+
+The loop's own files hold only its latest issues. To keep a record of what it
+finishes, turn on this extension's two hooks, then stop the loop and start it again:
+
+```bash
+./factory hooks on monitor
+```
+
+Each issue that ends, and each pull request that's merged or closed, then adds one
+line to `.loop/history.jsonl`, every project's included. A line holds the repo, the
+issue's number, how it ended, its rounds, tests and review results, minutes and cost,
+and its pull request's link. It never holds a title or any text.
+
+The loop notes a merge when it next looks, so one made while it's stopped is added
+when it starts again. A pull request it has seen closed isn't watched any more, so one
+you reopen and merge later stays down as closed.
+
+**Turn them on early.** The history starts that day, and nothing can fill in what
+came before. A later version of this page will show it as charts.
+
+Lines are kept 90 days, or as many as `SANVIO_KEEP_DAYS` says, and none are dropped
+while `SANVIO_HOLD` is on. A line that can't be read stays. `./factory hooks off monitor` stops it. The file stays
+until you delete it.
+
 ## When the page isn't sure
 
 - **It can't tell if a loop is running.** A loop in a container or on another

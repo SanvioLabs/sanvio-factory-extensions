@@ -3,6 +3,7 @@
 
     ./factory monitor              # serve it and open the browser
     ./factory monitor --no-open    # serve it and print the address
+    scripts/monitor.py record      # what its two hooks run: add one line to the history
 
 It reads .loop/status.json, and each project's own when the projects extension is on. While the page is open it also
 asks the tracker what's ready and what's blocked, and the code host whether the pull requests it shows were merged,
@@ -15,6 +16,9 @@ never comments, merges or edits, and nothing it reads can press a button.
 
 The page is served on 127.0.0.1 only, and each request needs the key made when this started. Everything it shows from
 an issue, an agent or a file is shown as plain text. docs/monitor.md has more.
+
+record is for the loop's hooks, off until a person turns them on (./factory hooks on monitor). It keeps scripts/export.py's
+record of each issue that ends and each pull request that closes, the projects' included, in .loop/history.jsonl.
 
 Standard library only, Python 3.9+.
 From the monitor extension, https://github.com/SanvioLabs/sanvio-factory-extensions, MIT; the spec is SPEC-019 in
@@ -35,6 +39,7 @@ import threading
 import time
 import unicodedata
 import webbrowser
+from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -57,6 +62,12 @@ ACTIONS = ("label", "start", "stop")  # all a page may ask for. label is for a n
 OFFER_SECONDS = 1800  # how long a message waits for its yes: long enough to read a long issue
 OFFERS = 50  # messages kept waiting at once, the newest
 DRY_RUN_SECONDS = 90
+HISTORY = "history.jsonl"  # in the factory's own .loop, for its loop and every project's
+HISTORY_VERSION = 1  # on each line, so a later reader knows what it holds
+RECORDED = ("post:issue", "post:pr")
+KEEP_DAYS = 90
+LINE_MOST = 4000  # characters in one line of it. record's are under 1000, and a huge one can take minutes to read
+LOCK_SECONDS = 5  # how long record waits for another loop's
 # Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see. A tab, a
 # line's end, an emoji's own joiners and those some scripts need are left alone: marked() decides.
 UNSEEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
@@ -78,9 +89,11 @@ def amount(value):
 
 
 def moment(text, shift=0.0):
-    """A time the loop wrote, in seconds since the epoch, or None."""
+    """A time the loop wrote, in seconds since the epoch, or None. One before 1970 or after 2096 is None too: nothing
+    writes it, and a calendar can't hold them all."""
     try:
-        return datetime.fromisoformat(text).timestamp() + shift
+        at = datetime.fromisoformat(text).timestamp() + shift
+        return at if 0 <= at < 4e9 else None
     except (TypeError, ValueError, OverflowError, OSError):
         return None
 
@@ -328,6 +341,123 @@ def card(number, title, row, running, status, seen, now, shift=0.0):
     return {"number": number, "title": marked(title)[0] or "(no title)", "column": column, "kind": kind, "tag": tag,
             "why": marked(why)[0],
             "facts": ", ".join(facts), "pr": web_link(row.get("pr")) if column in ("you", "done") else None}
+
+
+# -- the history -----------------------------------------------------------
+
+def keep_days():
+    """SANVIO_KEEP_DAYS as a whole number of days above 0, else KEEP_DAYS, as the core's gateway.py reads it."""
+    try:
+        days = int(os.environ.get("SANVIO_KEEP_DAYS") or KEEP_DAYS)
+    except ValueError:
+        return KEEP_DAYS
+    return min(days, 36500) if days > 0 else KEEP_DAYS
+
+
+def held():
+    return (os.environ.get("SANVIO_HOLD") or "").strip().lower() in ("on", "1", "true", "yes")
+
+
+def with_zone(text):
+    """The loop's time with this machine's zone on it. The loop writes none, and one in a container can be on another
+    zone than the page that reads the line. An hour that comes twice, as clocks go back, is the one nearer now."""
+    said = datetime.fromisoformat(text)
+    return min((said.replace(fold=fold).astimezone() for fold in (0, 1)),
+               key=lambda at: abs(at.timestamp() - time.time())).isoformat(timespec="seconds")
+
+
+def record(stdin, folder):
+    """Add the event a hook was given to the history. Then drop the lines past their days, unless they're held."""
+    import export  # the core's: the record is the one it sends, so there's one list of what's in it
+    event = json.load(stdin)
+    if event.get("at") not in RECORDED:
+        raise ValueError("not an event it records")
+    line = dict({key: event.get(name) for key, name in export.FIELDS}, v=HISTORY_VERSION, time=with_zone(event["time"]))
+    path = folder / HISTORY
+    folder.mkdir(parents=True, exist_ok=True)
+    guard = folder / "history.lock"
+    with history_lock(guard) as alone:
+        with ours(path, 0o666) as out:
+            if out.tell():  # a machine that lost power can leave half a line, which mustn't take this one with it
+                out.seek(-1, os.SEEK_END)
+                torn = out.read(1) != b"\n"
+            else:
+                torn = False
+            out.write((b"\n" if torn else b"") + json.dumps(line, sort_keys=True).encode("utf-8") + b"\n")
+        if not alone:
+            print("monitor: the line was added, but old ones weren't looked for: something else has {}".format(guard),
+                  file=sys.stderr)
+        elif not held():
+            prune(path, time.time() - keep_days() * 86400)
+
+
+def ours(path, mode):
+    """A file open to add to, made if it isn't there, and never through a link."""
+    if path.is_symlink():  # said here for Windows, which has no O_NOFOLLOW
+        raise OSError("{} is a link".format(path.name))
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    return os.fdopen(os.open(str(path), flags, mode), "a+b")
+
+
+@contextmanager
+def history_lock(path):
+    """Whether this has the history to itself. Each project's loop writes to it too, and a line added while another
+    drops the old ones would be lost. The system lets go of the lock if this dies. One that can't be had in time means
+    the line is still added and nothing old is dropped, though that line can be lost if the other is dropping some."""
+    with ours(path, 0o600) as guard:  # nobody else's, or any account here could hold it
+        until = time.monotonic() + LOCK_SECONDS
+        try:
+            alone = loop.try_lock(guard)
+            while not alone and time.monotonic() < until:
+                time.sleep(0.02)
+                alone = loop.try_lock(guard)
+        except OSError:  # a disk that has no locks
+            alone = False
+        yield alone
+
+
+def dated(line):
+    """(what a line of the history holds, when it was written), or (None, None) when it can't be read."""
+    try:
+        found = json.loads(line) if len(line) <= LINE_MOST else None
+        at = moment(found["time"])
+    except (ValueError, KeyError, TypeError, RecursionError):
+        at = None
+    return (None, None) if at is None else (found, at)
+
+
+def prune(path, before):
+    """Drop the lines written before a time. The new file replaces the old whole, so a reader sees one or the other. A
+    line whose time can't be read stays. When it can't be done now, the next line's turn does it."""
+    def old(line):
+        at = dated(line)[1]
+        return at is not None and at < before
+    part = path.with_name(HISTORY + ".part")
+    try:
+        lines = path.read_bytes().splitlines(keepends=True)
+        kept = [line for line in lines if not old(line)]
+        if len(kept) == len(lines):
+            return
+        part.unlink(missing_ok=True)  # a new file, so a link put there isn't written through
+        with open(part, "xb") as out:
+            out.write(b"".join(kept))
+        for _ in range(10):  # Windows won't replace a file while the page is reading it
+            try:
+                return os.replace(part, path)
+            except PermissionError:
+                time.sleep(0.1)
+        part.unlink()
+    except OSError as err:
+        print("monitor: old lines weren't dropped ({})".format(type(err).__name__), file=sys.stderr)
+
+
+def record_main(stdin, folder):
+    try:
+        record(stdin, folder)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+        print("monitor: nothing was recorded ({}: {})".format(type(err).__name__, err), file=sys.stderr)
+        return 1
+    return 0
 
 
 # -- one loop --------------------------------------------------------------
@@ -955,12 +1085,15 @@ def open_browser(address):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("do", nargs="?", choices=("record",), help="what the loop's hooks run; not for a person")
     parser.add_argument("--no-open", action="store_true", help="print the address and leave the browser alone")
     parser.add_argument("--port", type=int, default=0, help="this port rather than a free one")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if args.do == "record":
+        return record_main(sys.stdin, ROOT / ".loop")
     why = too_old()
     if why:
         print("REFUSED " + why, file=sys.stderr)

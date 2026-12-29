@@ -14,10 +14,15 @@ start or stop the loop. Each shows a message first and does nothing until you sa
 yes. An issue's whole text is shown before it's labelled, and if it changes while
 you read, it's shown again.
 
+It can also keep a history of what the loop finishes, for charts in a later release:
+one line for each issue and each pull request, with no titles or text. That's off
+until you turn it on.
+
 `azure-devops` can now read one work item with its comments, which those buttons need.
 
 **Do:** it needs a factory on 2027.01. Then `./factory add monitor`, and
-`./factory monitor`. On Azure DevOps, run `./factory update azure-devops` too.
+`./factory monitor`. To start the history, run `./factory hooks on monitor`, then stop
+the loop and start it again. It can't be filled in later. On Azure DevOps, run `./factory update azure-devops` too.
 
 ## 2026-12-29 · agents: build with OpenCode, Goose, Copilot CLI or Kiro
 
