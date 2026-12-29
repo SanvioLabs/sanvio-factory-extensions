@@ -53,7 +53,8 @@ themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
 The `projects/` folder at the root holds only a copy of that extension's
 `extension.json`: a 2026.12 factory looks for it there. An extension's `commands`
 name what a person types after `./factory`, such as `./factory voice`. Its `hooks`
-are the ones it offers the loop, each off until a person turns it on.
+are the ones it offers the loop, each off until a person turns it on. Its `modes`
+say how much it can do without a person.
 
 ## Tests
 

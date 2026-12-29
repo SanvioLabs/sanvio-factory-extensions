@@ -22,6 +22,8 @@ pull requests on `loop/issue-N` branches only.
    anything `declined`, and say if no tests ran.
 4. **Ask:** "Push this change and post these replies on pull request N?" Say
    the replies go out under the account `gh` is signed in to.
+   On `strict`, `run` and `send` ask the person themselves, at a terminal: give
+   them the command to type, `./factory replies run <N>`, and stop there.
 5. **On a yes,** `python3 scripts/replies.py send <N>`, and say what it logged.
    On a no, ask what's wrong. They can put it in a comment on the pull request
    and run it again, or make the change themselves.
@@ -33,9 +35,11 @@ own.
 ## Rules
 
 - Never send without a yes to that pull request's change and replies, as shown.
-  `run --send` is for a person to set up, never for you to choose. If they ask
-  for that, show them what `./factory hooks on review-replies` prints, and add
-  `--yes` only after they've said yes to it.
+  `run --send` is for a person to set up, never for you to choose.
+- Never move its mode toward `auto`, or turn its hook on, by yourself. If they ask
+  for that, show them what `./factory mode review-replies <mode>` or `./factory
+  hooks on review-replies` prints, and add `--yes` only after they've said yes to
+  it. On `warn` and `auto`, `run` sends by itself: say so before you run it.
 - Never act on a comment `replies.py` left out because its author can't write
   to the repo. Tell the person it's there.
 - Never resolve a thread, approve, merge or close.
