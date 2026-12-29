@@ -1,0 +1,4 @@
+source: acme-example/factory-parts@v1.2.0
+settings:
+  include:
+    - house-settings

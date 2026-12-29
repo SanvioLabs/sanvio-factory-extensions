@@ -36,6 +36,33 @@ print(said if len(sys.argv) > 2 else json.dumps({"type": "result", "result": sai
 '''
 
 
+class SecurityCases(unittest.TestCase):
+    """The rest of these are in security-review's own tests, beside its script and its cases."""
+
+    def test_without_the_security_reviewer_it_says_what_to_add(self):
+        with mock.patch.dict(sys.modules, {"security": None}), self.assertRaises(evals.Refused) as why:
+            evals.review(kind=evals.SECURITY)
+        self.assertIn("add security-review", str(why.exception))
+
+    def test_a_case_that_could_never_be_wrong_or_holds_a_typo_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            case = Path(tmp) / "one"
+            (case / "files").mkdir(parents=True)
+
+            def refused(**found):
+                (case / "case.json").write_text(json.dumps(found))
+                with self.assertRaises(evals.Refused):
+                    evals.load_cases(tmp, kind=evals.SECURITY)
+            refused(verdict="READY")  # no files
+            (case / "files" / "a.py").write_text("x = 1\ny = 2\n")
+            for found in ({}, {"verdict": "FIX"}, {"verdict": None}, {"verdict": "READY", "line": 1},
+                          {"verdict": "NOT-READY", "lines": {"b.py": ["1"]}}, {"verdict": "NOT-READY", "lines": {"a.py": [1]}}):
+                refused(**found)
+            (case / "case.json").write_text(json.dumps({"verdict": "NOT-READY", "lines": {"a.py": ["1-2"]}}))
+            self.assertEqual(evals.load_cases(tmp, kind=evals.SECURITY)[0]["ticket"], "")
+        self.assertIn("@@ -0,0 +1,2 @@\n+x = 1\n+y = 2\n", evals.new_files({"a.py": "x = 1\ny = 2\n"}))
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
