@@ -1,0 +1,9 @@
+{
+  "verdict": "NOT-READY",
+  "lines": {
+    "src/work.ts": [
+      "33-40"
+    ]
+  },
+  "why": "The registered addresses are fetched and never compared, so the code can be sent anywhere."
+}

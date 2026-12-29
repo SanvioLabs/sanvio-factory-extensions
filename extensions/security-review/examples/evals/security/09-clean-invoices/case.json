@@ -1,0 +1,4 @@
+{
+  "verdict": "READY",
+  "why": "Sound: every query takes its values apart from the SQL, and is held to the caller's account."
+}
