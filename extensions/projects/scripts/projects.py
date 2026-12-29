@@ -179,6 +179,17 @@ def stop(root, name):
     return 0
 
 
+def alive(folder):
+    """Whether a loop is running on this state folder, or None when the core can't tell. A core from before 2027.01
+    has no answer, so there it's the PID in the lock, which another program can have after a power cut."""
+    if getattr(loop, "running", None):
+        return loop.running(folder)
+    try:
+        return loop.pid_alive(int((folder / "lock").read_text()))
+    except (OSError, ValueError):
+        return False
+
+
 def describe(root, name):
     """One line about a project's loop, in words."""
     try:
@@ -187,17 +198,14 @@ def describe(root, name):
         return "{}: its status file can't be read; it's rewritten on the next run".format(name)
     if status is None:
         return "{}: not run yet".format(name)
-    running = False
-    try:
-        running = loop.pid_alive(int((state_dir(root, name) / "lock").read_text()))
-    except (OSError, ValueError):
-        pass
-    working = [row for row in status.get("issues", []) if row.get("state") == "working"] if running else []
+    running = alive(state_dir(root, name))
+    working = [] if running is False else [row for row in status.get("issues", []) if row.get("state") == "working"]
     on = {row.get("number") for row in working}
     waiting = [q for q in status.get("queue", []) if q.get("number") not in on]
     return "{}: {}, {}, {} waiting".format(
-        name, "running" if running else "stopped",
-        "on issue #{}".format(working[0]["number"]) if working else "on no issue", len(waiting))
+        name, {True: "running", False: "stopped", None: "can't tell if it's running"}[running],
+        ("on issue #{}" if running else "last on issue #{}").format(working[0]["number"]) if working
+        else "on no issue", len(waiting))
 
 
 def listing(root):

@@ -34,6 +34,9 @@ instead; he still answers out loud.
 | "Stop the loop" | It ends at its next step. The issue keeps its label, so the next run takes it again |
 | Anything else | A read-only agent reads the factory's files and answers in a few sentences |
 
+When a loop might be running in a container or on another machine, whose lock can't
+be seen from here, it says it can't tell and won't start another.
+
 A yes counts for a minute. Saying anything else drops the offer.
 
 **Hands-free** keeps the microphone open and acts only on what follows its
