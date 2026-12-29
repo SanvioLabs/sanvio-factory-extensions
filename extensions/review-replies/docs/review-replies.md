@@ -27,7 +27,8 @@ review on 34", and it runs these and asks you before it sends.
    ask what was meant.
 3. The script runs your `test_command` itself. If you've set none, it says so.
 4. A second agent, which never edits, checks that the change does what was asked
-   and nothing else, and that every reply is true.
+   and nothing else, and that every reply is true. It gets the whole change. One
+   over 100,000 characters is thrown away without a review, and the log says so.
 5. If that fails, the first agent is told why and tries again, up to
    `max_rounds`. If no round passes, the change is thrown away and the log says
    so.
