@@ -34,10 +34,12 @@ That opens a pull request in your factory that copies the extension's files in.
 Merge it, then do the setup lines it lists. `./factory remove projects` takes it
 out the same way, and `./factory` lists the commands your extensions bring.
 
-A factory from before 2027.01 has no `./factory`. Name the source there:
+A factory from before 2027.01 has no `./factory`, and finds only `projects` by
+name. For any other, name the source too:
 
 ```bash
-python3 scripts/extensions.py add projects --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/projects
+python3 scripts/extensions.py add projects
+python3 scripts/extensions.py add voice --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/voice
 ```
 
 Your factory's `scripts/loop.py` needs to be from the
@@ -47,7 +49,9 @@ skeleton's `main` of 2026-12-21 or later; `projects.py` says so if it's older.
 
 An `extension.json`, which lists every file and where it goes, and the files
 themselves, laid out as they land in a factory: `scripts/`, `skills/`, `docs/`,
-`examples/` and `tests/`. Nothing about an extension lives outside its folder. Its `commands`
+`examples/` and `tests/`. Nothing about an extension lives outside its folder.
+The `projects/` folder at the root holds only a copy of that extension's
+`extension.json`: a 2026.12 factory looks for it there. An extension's `commands`
 name what a person types after `./factory`, such as `./factory voice`. Its `hooks`
 are the ones it offers the loop, each off until a person turns it on. Its `modes`
 say how much it can do without a person.
@@ -74,11 +78,33 @@ never reach Azure DevOps: they run against a fake on `127.0.0.1`.
 
 Best effort, with no service level. A new version reaches `main` on the last
 Tuesday of each month, and an urgent fix as soon as it's ready; older versions
-get none. The [Releases page](https://github.com/SanvioLabs/sanvio-factory-extensions/releases)
-says what each one changes. Report a security problem privately, as
-[`SECURITY.md`](SECURITY.md) says, not in an issue.
+get none.
+
+### Get help
+
+- **A question about an extension:** ask in [Q&A](https://github.com/SanvioLabs/sanvio-factory-extensions/discussions/categories/q-a).
+  Say which extension, what you ran, what you expected and what happened. It's
+  public, so leave out keys, customers' details and anything private.
+- **A question about the factory or its loop:** ask in [the skeleton's Q&A](https://github.com/SanvioLabs/sanvio-factory-skeleton/discussions/categories/q-a).
+- **Something broken:** open [an issue](https://github.com/SanvioLabs/sanvio-factory-extensions/issues).
+- **A security problem:** report it privately, as [`SECURITY.md`](SECURITY.md) says.
 
 Opening a pull request? Send it to `staging`.
+
+### Get updates
+
+- **By email or on GitHub:** choose **Watch > Custom** at the top of the repo.
+  *Releases* tells you about each new version, and *Discussions* about every
+  announcement and question.
+- **In your own Slack:** add Slack's [RSS app](https://slack.com/help/articles/218688467-Add-RSS-feeds-to-Slack),
+  then send this in the channel you want. It posts each new version there.
+
+  ```text
+  /feed subscribe https://github.com/SanvioLabs/sanvio-factory-extensions/releases.atom
+  ```
+
+The [Releases page](https://github.com/SanvioLabs/sanvio-factory-extensions/releases)
+says what each version changes.
 
 ## Licence
 

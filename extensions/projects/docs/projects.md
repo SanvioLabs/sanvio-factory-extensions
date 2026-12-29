@@ -13,6 +13,9 @@ loop opens pull requests and never merges them; that holds here too.
 ./factory projects list           # each project: running or stopped, its issue, how many wait
 ```
 
+`list` says it can't tell when a project's loop runs in a container or on another
+machine, whose lock can't be seen from here.
+
 In a factory from before 2027.01, type `python3 scripts/projects.py` in place of
 `./factory projects`.
 
