@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SanvioLabs/sanvio-factory-skeleton
-          ref: 4495b0cb8ed5db5c7b05366044d73cc38c4cbe18
+          ref: 8491f752328d1fb52d7f4850f1611cb536ab260f
           path: skeleton
           persist-credentials: false
       # And the oldest release they still work in, which has no ./factory: 2026.12.
