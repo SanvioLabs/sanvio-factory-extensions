@@ -13,8 +13,13 @@ It needs a factory on 2027.01 or later, and refuses to run on an older one, whos
 pull requests would close GitHub's own issue of the same number. It hasn't been
 tried on a live Jira site yet: `docs/jira.md` says what to watch on your first ticket.
 
+One Jira project can hold the tickets for several repos: with the `projects`
+extension, give each repo a `ready_label` of its own. `projects` now refuses to run
+a repo whose label another of the factory's loops watches, since both would build
+the ticket. That holds for Azure Boards too, and changes nothing on GitHub issues.
+
 **Do:** to turn it on, run `./factory add jira --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/jira`,
-then the setup lines it lists.
+then the setup lines it lists. If you use `projects` too, run `./factory update projects`.
 
 ## 2026-12-29 · usage: what your agents used, and about what it cost
 

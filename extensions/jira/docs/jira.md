@@ -59,6 +59,11 @@ One factory works one Jira project. The loop goes by the number, so SHOP-123 is
 issue 123 in its log, its folders and its branch, `loop/issue-123`. The pull
 request's title starts with the whole key, so Jira's GitHub app can link it.
 
+If that Jira project holds tickets for several repos, use the `projects`
+extension and give each repo a ready label of its own. Its `docs/projects.md`,
+*Several repos on one Jira or Azure Boards project*, has how. An epic's children
+are all built in the repo the epic was labelled for.
+
 Then run `./factory check`. It says so if the token doesn't work, the project
 can't be seen, or the account can't edit or comment.
 

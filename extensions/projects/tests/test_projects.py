@@ -204,6 +204,66 @@ class Settings(Factory):
         self.assertEqual(Path(projects.settings(self.factory, "app")["worktree_dir"]), expected)
 
 
+class OneTrackerForManyRepos(Factory):
+    """A tracker that isn't the repo's own, such as one Jira project for every repo: the ready label is all that says
+    whose ticket it is, so two loops never watch the same one."""
+
+    def setUp(self):
+        super().setUp()
+        self.shared({})
+        git(self.factory / "projects", "clone", "-q", str(Path(self.tmp.name) / "app.git"), "web")
+        (self.factory / "projects" / "web" / "loop.json").write_text(
+            json.dumps({"test_command": "", "ready_label": "loop-ready-web"}), encoding="utf-8")
+        self.own({"test_command": "", "ready_label": "loop-ready-app"})
+
+    def shared(self, more):
+        self.factory_cfg(dict({"tracker": "jira", "jira": {"project": "SHOP"}}, **more))
+
+    def refused(self):
+        with self.assertRaises(projects.Refused) as caught:
+            projects.check_label(self.factory, "app", projects.settings(self.factory, "app"))
+        return str(caught.exception)
+
+    def passes(self):
+        projects.check_label(self.factory, "app", projects.settings(self.factory, "app"))
+
+    def test_a_label_each_is_fine(self):
+        self.passes()
+
+    def test_refuses_a_label_another_project_watches_however_its_written(self):
+        self.own({"test_command": "", "ready_label": "Loop-Ready-Web"})
+        said = self.refused()
+        self.assertIn("projects/web", said)
+        self.assertIn("ready_label", said)
+
+    def test_refuses_the_factorys_own_label_which_is_what_a_project_gets_by_default(self):
+        self.own({"test_command": ""})
+        self.assertIn("the factory's own loop", self.refused())
+
+    def test_run_refuses_before_anything_starts(self):
+        self.own({"test_command": ""})
+        code, _, err = self.cli("run", "app", "--once")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertIn("ready_label", err)
+        self.assertFalse((self.factory / ".loop").exists())
+
+    def test_another_tracker_project_isnt_a_clash(self):
+        self.shared({"projects": {"app": {"jira": {"project": "OPS"}}}})
+        self.own({"test_command": "", "ready_label": "loop-ready-web"})
+        self.passes()
+
+    def test_a_project_that_couldnt_run_isnt_a_clash(self):
+        (self.factory / "projects" / "web" / "loop.json").write_text("{", encoding="utf-8")
+        self.own({"test_command": "", "ready_label": "loop-ready-web"})
+        self.passes()
+
+    def test_on_github_each_repo_has_its_own_issues_so_the_same_label_is_fine(self):
+        self.factory_cfg({})
+        self.own({"test_command": ""})
+        self.passes()
+
+
 class Preamble(Factory):
     """REQ-007, AC-005."""
 

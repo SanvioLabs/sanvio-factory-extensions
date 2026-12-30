@@ -16,6 +16,9 @@ must set test_command ("" skips the tests) and may set only test_timeout, base, 
 besides, so a project can't choose the agent, the budget, the rounds or where checkouts go. It does choose its
 own test_command, which runs on this machine as the user running the loop: treat it as code from that repo.
 
+Where loop.json's "tracker" isn't GitHub, several repos can share one queue, so `run` refuses a project whose ready
+label another of this factory's loops watches too.
+
 Anything wrong is refused in one line on stderr, with exit 1, before anything runs. Standard library only,
 Python 3.9+. From the projects extension, https://github.com/SanvioLabs/sanvio-factory-extensions, MIT; the
 spec is SPEC-004 in https://github.com/SanvioLabs/sanvio-factory-skeleton.
@@ -125,6 +128,34 @@ def settings(root, name):
     return cfg
 
 
+def watches(cfg):
+    """The queue a loop takes its work from, on a tracker several repos can share: the tracker, the project in it
+    that loop.json names, and the ready label. A label's case is ignored, since a tracker may ignore it."""
+    name = cfg.get("tracker")
+    return name, json.dumps(cfg.get(name), sort_keys=True), str(cfg.get("ready_label")).casefold()
+
+
+def check_label(root, name, cfg):
+    """No other loop of this factory watches the queue this project's does. On GitHub each repo has its own issues.
+    On another tracker, such as one Jira project for every repo, the ready label is all that says which repo a
+    ticket is for: with one label for two repos, both would build it."""
+    if cfg.get("tracker", "github") == "github":
+        return
+    root = Path(root)
+    others = [("the factory's own loop", dict(loop.DEFAULTS, **(read_json(root / "loop.json", "loop.json") or {})))]
+    for folder in sorted((root / "projects").iterdir()):
+        if folder.name != name and (folder / "loop.json").is_file():
+            try:
+                others.append(("projects/" + folder.name, settings(root, folder.name)))
+            except Refused:
+                continue  # its settings stop its own loop from starting
+    for who, theirs in others:
+        if watches(theirs) == watches(cfg):
+            raise Refused('projects/{0} and {1} would both take {2} tickets labelled "{3}": set a "ready_label" of its '
+                          'own in projects/{0}/loop.json, such as "loop-ready-{0}"'.format(
+                              name, who, cfg["tracker"], cfg["ready_label"]))
+
+
 def read_rules(path, what):
     try:
         return path.read_text(encoding="utf-8").rstrip()
@@ -164,6 +195,7 @@ def run(root, name, once=False, only=None, dry_run=False):
     folder = project_dir(root, name)
     check_core()
     cfg = settings(root, name)
+    check_label(root, name, cfg)
     text = preamble(root, folder)
     return loop.Loop(folder, cfg, state=state_dir(root, name), preamble=text).run(
         once=once, only=only, dry_run=dry_run)
