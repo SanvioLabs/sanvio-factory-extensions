@@ -54,6 +54,8 @@ PAGE = Path(__file__).resolve().parent / "monitor.html"
 STEPS = {"SHAPE": "planning", "BUILD": "building", "VALIDATE": "checking", "SCALE": "checking"}
 COLUMNS = ("waiting", "planning", "building", "checking", "you", "done")
 ASK_EVERY = 60  # seconds between two looks at the tracker and the code host
+LABEL_ASK, LABEL_KEPT = 10, 30  # after a yes labels an issue: when to ask for the lists again, since GitHub's can be
+# some seconds behind, and how long the yes itself says the issue waits
 ISSUE_KEPT = 60  # seconds one issue's text is kept, so opening a card twice asks once
 ASK_SECONDS = 30  # how long one question may take
 ASK_AT_MOST = 120  # seconds a look goes on for once a question has failed
@@ -216,6 +218,7 @@ class Seen:
         self.ready_at = self.blocked_at = 0.0
         self.states = {}  # {number: (open or closed, when)}
         self.prs = {}  # {link: open, merged or closed}
+        self.just = {}  # {number: title} of what a yes here has just labelled, which the tracker's list may not have yet
 
 
 def newer(at, wrote):
@@ -276,9 +279,10 @@ def place(number, row, running, queue, seen, shift=0.0, latest=False):
     stuck = number in seen.blocked if blocked_known else state == "blocked"
     goes_on = state in ("working", "interrupted", "stopped", "blocked") and not stuck and not shut \
         and number_of(row.get("epic")) in waits
-    if number in waits and state == "pr" and pr_state(row, seen) == "open":
+    ready = number in waits or number in seen.just
+    if ready and state == "pr" and pr_state(row, seen) == "open":
         return "you", "pr", "It's on the loop again, which waits until this is merged or closed."
-    if number in waits or goes_on:
+    if ready or goes_on:
         why = {"working": "Its last run ended part way. The loop takes it up again.",
                "interrupted": "Its last run ended part way. The loop takes it up again.",
                "stopped": "Stopped part way. The loop takes it up again.",
@@ -313,7 +317,7 @@ def to_place(status, running, seen, shift=0.0):
         found.append((number, str(row.get("title") or ""), row))
     known = {number for number, _, _ in found}
     # The newer of the two lists of what's ready: the loop's, from when it last looked, or the tracker's.
-    waiting = {**(queue if queue_newer(status, seen, shift) else {}), **(seen.ready or {})}
+    waiting = {**(queue if queue_newer(status, seen, shift) else {}), **(seen.ready or {}), **seen.just}
     for number, title in sorted(waiting.items()):
         if number not in known:
             found.append((number, title, {}))
@@ -484,6 +488,7 @@ class Repo:
         self.seen, self.asking, self.asked = Seen(), False, None
         self.failed, self.good = {}, {}  # {tracker or code_host: why}, {the same: when it last answered}
         self.texts = {}  # {number: (when, what the tracker said)}
+        self.put = {}  # {number: (its title, when a yes here gave it the ready label)}
         self.host = None  # where its code host's pages are, such as github.com. "" when the adapter can't say
         self.tracker = self.code_host = self.labeller = self.me = None
         if cfg is not None:
@@ -508,7 +513,7 @@ class Repo:
             setattr(self, name, getattr(old, name))
         self.asked_with = self.asks() or old.asked_with
         if self.asked_with == old.asked_with:  # the lock too: the old one's asking may not have ended
-            for name in ("lock", "seen", "failed", "good", "host", "me"):
+            for name in ("lock", "seen", "failed", "good", "host", "me", "put"):
                 setattr(self, name, getattr(old, name))
 
     def read(self):
@@ -618,7 +623,7 @@ class Repo:
 
     def ask_code_host(self):
         rows = [row for _, row in rows_of(self.status) if web_link(row.get("pr"))]
-        if rows and self.host is None:
+        if self.host is None:  # before there's a link to show, so the first one is there with its card
             home = getattr(self.code_host, "home", lambda: None)()
             self.host = urlsplit(home).netloc.lower() if web_link(home) else ""
         links = [row["pr"] for row in rows if row.get("state") == "pr" and self.ours(row["pr"])
@@ -668,12 +673,18 @@ class Repo:
         wrote = number_of(self.status.get("pid"))
         return bool(wrote) and holder.isdigit() and int(holder) != wrote
 
+    def just_put(self, now):
+        """What a yes here has just labelled and the loop hasn't had since."""
+        wrote = {number: moment(row.get("updated"), self.shift) or 0 for number, row in rows_of(self.status)}
+        return {n: title for n, (title, when) in list(self.put.items()) if now - when < LABEL_KEPT and wrote.get(n, 0) < when}
+
     def view(self):
         self.read()
         self.ask()
         running, now = loop.running(self.dir), time.time()
         works = False if running and self.from_before() else running
         with self.lock:
+            self.seen.just = self.just_put(now)
             cards = [card(number, title, row, works, self.status, self.seen, now, self.shift)
                      for number, title, row in to_place(self.status, works, self.seen, self.shift)]
         # The oldest first where work waits its turn, as the loop takes them; elsewhere the loop's own order, newest first.
@@ -708,7 +719,7 @@ class Repo:
                 text = "(only the last part is shown)\n" + text[-SHOWN:] if tail else \
                     text[:SHOWN] + "\n(only the first part is shown)"
             # Test output is left as it is: its colours are such characters.
-            found.append({"title": title, "text": text if tail else marked(text)[0]})
+            found.append({"title": title, "text": (text if tail else marked(text)[0]) or "(nothing in it)"})
         return found
 
     def issue(self, number):
@@ -773,7 +784,8 @@ class Repo:
         if blocked:
             why = str(row.get("note") or "") if row.get("state") == "blocked" else ""
             says.append("It stopped because: " + why if why else
-                        "The reason it stopped isn't on this machine. Its comments, below, may say.")
+                        "The reason it stopped isn't on this machine" + (
+                            ". Its comments, below, may say." if found["comments"] else ", and it has no comments."))
             says.append("If it still says the same, it will probably stop again. Edit it first if it needs fixing.")
         says.append("Read it first: an agent follows this text with nobody watching. The loop reads it again when it "
                     "takes it, so an edit made after your yes counts too.")
@@ -807,11 +819,12 @@ class Repo:
         remove = [self.cfg["blocked_label"]] if adapters.repo.has_marker(found, self.cfg, "blocked_label") else []
         try:
             self.labeller.mark(number, add=[self.cfg["ready_label"]], remove=remove)
+            self.put[number] = (str(found["title"]), time.time())
         except adapters.AdapterError as err:
             return message("#{}'s labels may be half changed".format(number), str(err),
                            "Look at the issue before you try again.")
         finally:
-            self.asked = None  # so the board asks the tracker at its next look
+            self.asked = time.monotonic() - ASK_EVERY + LABEL_ASK
             self.texts.pop(number, None)
         return message("#{} is waiting for the loop".format(number), self.idle(loop.running(self.dir)), done=True)
 

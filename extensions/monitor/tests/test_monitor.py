@@ -527,6 +527,13 @@ class Asking(Files):
         self.assertEqual({c["column"] for c in found.values()}, {"you"})
         self.assertEqual([q for q in self.tracker.asked if q.startswith("pr")], ["pr " + link for link in links[4:]])
 
+    def test_a_pull_request_is_linked_as_soon_as_its_card_is_there(self):
+        self.write(status(queue=[4]))
+        repo = self.repo()
+        self.look(repo)
+        self.write(status(row(4, "pr", pr=PR)))
+        self.assertEqual(repo.view()[1][0]["pr"], PR)  # with nothing asked since
+
     def test_a_code_host_that_cant_say_where_it_is_links_nothing_and_says_so(self):
         self.write(status(row(4, "pr", pr=PR)))
         self.tracker.at = None
@@ -832,7 +839,8 @@ class Labels(Acting):
         self.assertEqual(self.tracker.marked, [(47, ["loop-ready"], [])])
         self.assertTrue(done["done"])
         self.assertEqual(done["says"], ["No loop is running on shop-factory, so it waits until you start one."])
-        self.assertIsNone(self.page.current()[0].asked)  # the board asks the tracker at its next look
+        due = self.page.current()[0].asked + monitor.ASK_EVERY - time.monotonic()
+        self.assertLessEqual(due, monitor.LABEL_ASK)  # the board asks the tracker again soon, not a minute on
 
     def test_label_a_blocked_issue_says_why_it_stopped_first(self):
         said = self.page.ask(".", "label", 4)
@@ -993,6 +1001,26 @@ class Labels(Acting):
             self.page.ask(".", "label", 48)
         self.assertEqual(len(self.page.offers), monitor.OFFERS)
         self.assertIn("isn't open any more", self.page.yes(first["code"])["title"])
+
+    def test_a_label_put_on_here_shows_at_once_though_the_trackers_list_is_behind(self):
+        """GitHub's was, by a few seconds, on 2026-12-30: the page said it was waiting and showed it nowhere."""
+        repo = self.page.current()[0]
+        for number, stuck in ((12, []), (4, [4])):
+            self.tracker.stuck = stuck
+            self.assertTrue(self.page.yes(self.page.ask(".", "label", number)["code"])["done"])
+            asked = len(self.tracker.asked)
+            self.assertEqual({c["number"]: c["column"] for c in repo.view()[1]}[number], "waiting")
+            self.assertEqual(len(self.tracker.asked), asked)  # not at once: it would answer with the old list
+            self.assertLess(repo.asked + monitor.ASK_EVERY - time.monotonic(), monitor.LABEL_KEPT)
+            repo.asked = None
+            self.assertEqual({c["number"]: c["column"] for c in self.look(repo)[1]}[number], "waiting")
+        # The loop has had it since, so its word is newer.
+        self.write(status(row(4, "blocked", note="again", updated=ago(-1))))
+        repo.asked = None
+        self.assertEqual({c["number"]: c["column"] for c in self.look(repo)[1]}[4], "you")
+        with mock.patch.object(monitor, "LABEL_KEPT", 0):  # and after a while the tracker's list stands
+            repo.asked = None
+            self.assertNotIn(12, {c["number"] for c in self.look(repo)[1]})
 
 
 @needs_core
@@ -1543,6 +1571,20 @@ const told = [];
         self.assertEqual(said[0], "")
         self.assertRegex(said[1], r"lost the monitor.* What it shows is from \d")
         self.assertGreater(said[3], said[2])
+
+    def test_script_keeps_the_keyboards_place_while_a_button_is_away(self):
+        """REQ-009: Stop goes while the loop ends, and Start takes its place a look or two later."""
+        said = self.play("""
+          const it = which => Object.assign(new Made("button"), {dataset: {id: which}, focus() { document.activeElement = this; }});
+          const look = (...there) => { document.querySelectorAll = () => there; draw(); told.push(document.activeElement.tag); };
+          document.body = new Made("body"); state = {repos: [], cards: []};
+          document.activeElement = it("loop"); document.activeElement.tag = "gone";
+          look(it("loop"));
+          document.activeElement = document.body; look();  // the first look finds no button, so the browser drops the place
+          document.activeElement = it("loop"); look(); document.activeElement = document.body; look(it("other")); look(it("loop"));
+          document.activeElement = it("loop"); look(); document.activeElement = new Made("input"); look(it("loop"));
+          document.activeElement = document.body; look(it("loop"));""")
+        self.assertEqual(said, ["button", "body", "button", "body", "button", "button", "input", "body"])
 
 
 class Starting(unittest.TestCase):

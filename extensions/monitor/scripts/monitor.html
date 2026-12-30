@@ -107,7 +107,7 @@ if (location.hash.length > 1) {
 }
 const KEY = sessionStorage.getItem("monitor-key") || "";
 const narrow = matchMedia("(max-width:1000px)");
-let last = "", state = null, timer = 0, clearing = 0, opened = null, good = null;
+let last = "", state = null, timer = 0, clearing = 0, opened = null, good = null, lost = null;
 
 async function get(path, body, signal) {
   const answer = await fetch(path, body ? {method: "POST", headers: {"X-Monitor-Key": KEY}, body: JSON.stringify(body)}
@@ -143,7 +143,9 @@ function cardOf(card) {
 }
 
 function draw() {
-  const only = $("repo").value, active = document.activeElement, had = active && active.dataset.id;
+  const only = $("repo").value, active = document.activeElement;
+  // A button can be gone for a look or two, as Stop is while the loop ends. The keyboard's place waits for it.
+  const had = active && active !== document.body ? active.dataset.id : lost;
   $("loops").replaceChildren(...state.repos.filter(repo => !only || repo.key === only).map(repo => {
     const [what, command] = repo.command.split(/: (.*)/s);
     const act = repo.start ? button("Start the loop", "", () => ask(repo.key, "start")) :
@@ -167,11 +169,12 @@ function draw() {
     return lane;
   }));
   scrollTo(scrollX, scrolled);
-  if (had) focusCard(had);
+  lost = had && !focusCard(had) ? had : null;
 }
 function focusCard(which) {
   const again = [...document.querySelectorAll(".card, #loops button")].find(card => card.dataset.id === which);
   if (again) again.focus({preventScroll: true});
+  return Boolean(again);
 }
 
 function options(select, repos, chosen, first) {
