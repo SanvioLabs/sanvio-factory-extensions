@@ -62,8 +62,11 @@ def problems(folder, found, check_to, skeleton):
     held.discard((folder / "extension.json").relative_to(ROOT).as_posix())
     wrong += ["{} isn't in its folder".format(path) for path in sorted(listed - held)]
     wrong += ["{} isn't in its extension.json, so no factory would get it".format(path) for path in sorted(held - listed)]
+    cores = set(subprocess.run(["git", "ls-files"], cwd=str(skeleton), stdout=subprocess.PIPE, check=True).stdout.decode().split("\n"))
     for item in found["files"]:
         check_to(item["to"])
+        if item["to"] in cores:  # `add` refuses to write over a file it didn't bring
+            wrong.append("{} is in the skeleton already, so no factory could add this".format(item["to"]))
     wrong += command_problems(folder, found, skeleton)
     if not any(item["to"].startswith("tests/test_") for item in found["files"]):
         wrong.append("it has no tests")
