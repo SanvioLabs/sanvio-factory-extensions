@@ -70,12 +70,13 @@ def project_dir(root, name):
             name))
     if folder.resolve().parent != (Path(root) / "projects").resolve():
         raise Refused("{!r} isn't the name of a folder in projects/".format(name))
-    top = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    top = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                         stdin=subprocess.DEVNULL)  # here and below: a tracker's token can be on this script's stdin
     if top.returncode != 0 or Path(top.stdout.strip()).resolve() != folder.resolve():
         raise Refused("projects/{} isn't a git clone of its own: remove it and git clone the repo into "
                       "projects/{} instead".format(name, name))
     url = subprocess.run(["git", "-C", str(folder), "config", "--get", "remote.origin.url"], capture_output=True,
-                         text=True).stdout.strip()
+                         text=True, stdin=subprocess.DEVNULL).stdout.strip()
     if not re.match(r"^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)", url):
         raise Refused("projects/{}'s origin is {}, and the loop works GitHub repos only: point origin at the "
                       "repo on github.com".format(name, url or "not set"))

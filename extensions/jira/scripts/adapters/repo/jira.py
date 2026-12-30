@@ -3,16 +3,19 @@ reader that turns a ticket's rich text into the Markdown the loop's agents read,
 stays on GitHub, or on whatever loop.json's "code_host" names.
 
 Standard library only, as the rest of scripts/ is. Jira Cloud only; Jira Data Center is out of scope. Sign-in is an
-Atlassian API token, read once from the environment and taken out of it, so no agent, test or hook inherits it. The
-tracker reads tickets, changes the loop's two labels and comments. It never moves a ticket to another status.
+Atlassian API token, read once from what's piped in or typed, and held in memory. Never from the environment: another
+program running as the same user can read a process's environment, even once the process has dropped it. The tracker
+reads tickets, changes the loop's two labels and comments. It never moves a ticket to another status.
 From Sanvio Factory Extensions by Sanvio Labs, MIT: https://github.com/SanvioLabs/sanvio-factory-extensions
 """
 
 import base64
 import collections
+import getpass
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -64,17 +67,112 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_kept = {}  # the sign-in once it's out of the environment: check_setup.py builds the tracker more than once
+_kept = {}  # the sign-in, in memory alone
+IN_ENVIRONMENT = "in environment"  # set in _kept when a token was found there, which is refused
+TOKEN_ROOM = 8192  # the most read for a token: Atlassian's are a few hundred characters
+TOKEN_WAIT = 120  # seconds to wait for one to be piped in: long enough for a person to unlock a keychain
+
+
+def clear_environment():
+    """Take the sign-in's names out of this process's environment, so nothing it starts is given them. The email is
+    kept. A token there is dropped, and only that there was one is remembered, for sign_in_problem() to refuse."""
+    email, token = os.environ.pop(EMAIL, None), os.environ.pop(TOKEN, None)
+    if email and email.strip():
+        _kept[EMAIL] = email.strip()
+    if token is not None:
+        _kept[IN_ENVIRONMENT] = True
+
+
+def private_stdin():
+    """What's piped to this process, as a file descriptor of its own, with stdin left empty, so nothing started
+    afterwards can read a token off it. Nothing is read here. None at a terminal, or with no stdin."""
+    try:
+        if os.isatty(0):
+            return None
+        pipe = os.dup(0)  # no child inherits it
+        empty = os.open(os.devnull, os.O_RDONLY)
+    except OSError:
+        return None
+    os.dup2(empty, 0)
+    os.close(empty)
+    return pipe
+
+
+def first_line(pipe):
+    """The first line that comes down pipe within TOKEN_WAIT seconds, or all of it when it closes without one. Blank
+    when neither happens in time: part of a line is no token. Read on a thread, since Windows can't wait on a pipe
+    with a limit any other way; the thread closes the pipe, so it's never closed under a read."""
+    said = []
+
+    def read():
+        text = b""
+        try:
+            while len(text) < TOKEN_ROOM and b"\n" not in text:
+                more = os.read(pipe, TOKEN_ROOM - len(text))
+                if not more:
+                    break
+                text += more
+            said.append(text)
+        except OSError:
+            pass
+        finally:
+            os.close(pipe)
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(TOKEN_WAIT)
+    return said[0].split(b"\n")[0].decode("utf-8-sig") if said else ""  # PowerShell can put a mark at the front
+
+
+def read_token(pipe):
+    """Keep the API token: the first line from pipe, a file descriptor, which is closed, or asked for with nothing
+    shown when pipe is None and there's a terminal. One that's refused already, or has no email to go with it, is
+    never read. Windows calls its empty device a terminal, so nothing is asked for there."""
+    if _kept.get(IN_ENVIRONMENT) or not _kept.get(EMAIL):
+        if pipe is not None:
+            os.close(pipe)
+        return
+    said = ""
+    try:
+        if pipe is not None:
+            said = first_line(pipe)
+        elif os.name != "nt" and os.isatty(0):
+            said = getpass.getpass("Jira API token (nothing shows): ")
+    except (EOFError, OSError, UnicodeDecodeError):
+        said = ""
+    if said.strip():
+        _kept[TOKEN] = said.strip()
 
 
 def credentials():
-    """(email, token), moved out of this process's environment the first time, so nothing it starts is given them.
-    None for one that isn't set."""
-    for name in (EMAIL, TOKEN):
-        value = os.environ.pop(name, None)
-        if value and value.strip():
-            _kept[name] = value.strip()
+    """(email, token), None for one there isn't."""
     return _kept.get(EMAIL), _kept.get(TOKEN)
+
+
+def sign_in_problem():
+    """Why there's no sign-in, or None. Never says any of the token."""
+    if _kept.get(IN_ENVIRONMENT):
+        return TOKEN + " is set in the environment, where other programs running as you can read it, so it isn't " \
+            "used. Unset it and pipe the token in: docs/jira.md has the command"
+    if not _kept.get(EMAIL):
+        return EMAIL + " isn't set where this starts, so it can't sign in to Jira: docs/jira.md has the command"
+    if not _kept.get(TOKEN):
+        return "no Jira API token was piped in, so it can't sign in to Jira. If the command that prints it failed, " \
+            "that looks the same: docs/jira.md has the command"
+    return None
+
+
+ASKED = "asked"  # set in _kept once the token has been asked for, whatever came
+_one_at_a_time = threading.Lock()
+
+
+def sign_in():
+    """Take the sign-in the first time a tracker is built. ./factory check builds several, so a token that didn't
+    come isn't waited for or asked for again. With no JIRA_EMAIL, stdin isn't touched: a hook's event comes there."""
+    with _one_at_a_time:
+        clear_environment()
+        if _kept.get(EMAIL) and not _kept.get(IN_ENVIRONMENT) and not _kept.get(ASKED):
+            _kept[ASKED] = True
+            read_token(private_stdin())
 
 
 class Client:
@@ -372,7 +470,7 @@ class Tracker(adapters_repo.Tracker):
     123 to the loop, so its branch is loop/issue-123, and a ticket from another project is never taken for one."""
 
     NAME = NAME
-    SIGN_IN = "set JIRA_EMAIL and JIRA_API_TOKEN where the loop starts (docs/jira.md, Signing in)"
+    SIGN_IN = "pipe the API token to this command, with JIRA_EMAIL set for it (docs/jira.md, Signing in)"
 
     def __init__(self, run, cfg):
         super().__init__(run, cfg)
@@ -387,15 +485,16 @@ class Tracker(adapters_repo.Tracker):
             raise AdapterError("find the project", NAME, '"jira" in loop.json needs the site\'s "cloud_id" and the '
                                                         '"project" key in capitals, such as SHOP: docs/jira.md')
         for key in ("ready_label", "blocked_label"):
-            if not isinstance(cfg.get(key), str) or not cfg[key] or re.search(r"\s", cfg[key]):
+            if key not in cfg:  # check_setup.py gives loop.json as written, where the loop fills in its own default
+                continue
+            if not isinstance(cfg[key], str) or not cfg[key] or re.search(r"\s", cfg[key]):
                 raise AdapterError("use its labels", NAME, "{} in loop.json is empty or has a space, and a Jira label "
                                                           "can't".format(key))
-        email, token = credentials()
-        missing = [name for name, value in ((EMAIL, email), (TOKEN, token)) if not value]
-        if missing:
-            raise AdapterError("sign in", NAME, "{} not set where this runs: docs/jira.md, Signing in".format(
-                " and ".join(missing) + (" is" if len(missing) == 1 else " are")))
-        self.api = Client(cloud_id, email, token)
+        sign_in()
+        why = sign_in_problem()
+        if why:
+            raise AdapterError("sign in", NAME, why)
+        self.api = Client(cloud_id, *credentials())
         self.changed = []  # ids of the tickets this run changed, newest last, which a search may not know about yet
         self.levels = {}  # number -> its type's level: above 0 is an epic
         self.known_fields = None

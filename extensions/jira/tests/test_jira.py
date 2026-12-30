@@ -8,6 +8,7 @@ import base64
 import inspect
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -25,6 +26,14 @@ import loop  # noqa: E402 (the skeleton's, beside adapters/ in scripts/)
 
 SENTINEL = "SENTINEL-JIRA-TOKEN-4b1d"  # a test fails if it shows up anywhere but the Authorization header
 CLOUD = "11111111-2222-3333-4444-555555555555"
+
+
+def piped(text):
+    """A pipe holding text, closed at the writer's end."""
+    read, write = os.pipe()
+    os.write(write, text)
+    os.close(write)
+    return read
 
 
 OLD = jira.closes_anothers_issue()  # a skeleton from before 2027.01, where the tracker refuses to load
@@ -47,17 +56,26 @@ class OldFactory(unittest.TestCase):
 
 @unittest.skipIf(OLD, "the jira tracker needs a factory on 2027.01 or later")
 class OnJira(unittest.TestCase):
-    """A fake Jira, a sign-in in the environment, and a tracker for its SHOP project."""
+    """A fake Jira, an email in the environment, a token piped in, and a tracker for its SHOP project."""
 
     CFG = {"tracker": "jira", "ready_label": "loop-ready", "blocked_label": "loop-blocked", "base": "main",
            "jira": {"cloud_id": CLOUD, "project": "SHOP"}}
 
+    TOKEN = SENTINEL
+
+    def pipe(self):
+        """Stands in for what's piped to the loop, so no test touches this process's own stdin."""
+        self.asked += 1
+        return piped(self.TOKEN.encode() + b"\n")
+
     def setUp(self):
+        self.asked = 0
         self.jira = FakeJira(jira.CALLS, CLOUD)
         self.addCleanup(self.jira.close)
         for patch in (mock.patch.object(jira, "BASE", self.jira.base),
                       mock.patch.dict(jira._kept, clear=True),
-                      mock.patch.dict(os.environ, {"JIRA_EMAIL": "loop@shop.example", "JIRA_API_TOKEN": SENTINEL}),
+                      mock.patch.dict(os.environ, {"JIRA_EMAIL": "loop@shop.example"}),
+                      mock.patch.object(jira, "private_stdin", side_effect=lambda: self.pipe()),
                       # load() reuses the module already loaded, so the patches above reach the tracker it builds.
                       mock.patch.dict(sys.modules, {"adapters.repo.jira": jira})):
             patch.start()
@@ -76,7 +94,6 @@ class OnJira(unittest.TestCase):
 class SignIn(OnJira):
     def test_nothing_the_loop_starts_is_given_the_token(self):
         self.tracker()
-        self.assertNotIn("JIRA_API_TOKEN", os.environ)
         self.assertNotIn("JIRA_EMAIL", os.environ)
         with tempfile.TemporaryDirectory() as tmp:
             runner = loop.Loop(Path(tmp), dict(loop.DEFAULTS, **self.CFG))
@@ -88,6 +105,92 @@ class SignIn(OnJira):
     def test_a_second_tracker_in_the_same_run_still_signs_in(self):
         self.tracker()
         self.assertEqual(self.tracker().me(), "acct-me")
+        self.assertEqual(self.asked, 1)
+
+    def test_a_token_that_didnt_come_is_asked_for_once(self):
+        self.TOKEN = ""
+        for _ in range(3):  # ./factory check builds a tracker for each thing it looks at
+            with self.assertRaisesRegex(adapters.AdapterError, "no Jira API token was piped in"):
+                self.tracker()
+        self.assertEqual(self.asked, 1)
+
+    def test_stdin_is_left_alone_without_an_email_since_a_hooks_event_comes_there(self):
+        del os.environ["JIRA_EMAIL"]
+        with self.assertRaisesRegex(adapters.AdapterError, "JIRA_EMAIL isn't set"):
+            self.tracker()
+        self.assertEqual(self.asked, 0)
+
+    def test_a_loop_started_with_the_token_in_its_environment_is_refused(self):
+        os.environ["JIRA_API_TOKEN"] = SENTINEL
+        with self.assertRaisesRegex(adapters.AdapterError, "JIRA_API_TOKEN is set in the environment") as why:
+            self.tracker()
+        self.assertNotIn(SENTINEL, str(why.exception))
+        self.assertEqual(self.asked, 0)
+        self.assertNotIn("JIRA_API_TOKEN", os.environ)
+
+    def test_a_token_in_the_environment_is_taken_out_and_refused(self):
+        with mock.patch.dict(jira._kept, clear=True), \
+                mock.patch.dict(os.environ, {"JIRA_EMAIL": " loop@shop.example ", "JIRA_API_TOKEN": SENTINEL}):
+            jira.clear_environment()
+            out = subprocess.run([sys.executable, "-c", "import os; print(dict(os.environ))"], capture_output=True,
+                                 text=True, check=True).stdout
+            self.assertNotIn(SENTINEL, out)
+            self.assertNotIn("JIRA_EMAIL", out)
+            self.assertEqual(jira.credentials(), ("loop@shop.example", None))
+            self.assertIn("JIRA_API_TOKEN is set in the environment", jira.sign_in_problem())
+            self.assertNotIn(SENTINEL, jira.sign_in_problem() + repr(jira._kept))
+
+    def test_the_token_is_the_first_line_piped_in(self):
+        for text, want in ((SENTINEL.encode() + b"\n", SENTINEL), (b"  " + SENTINEL.encode() + b"\r\nmore\n", SENTINEL),
+                           (SENTINEL.encode(), SENTINEL), (b"\xef\xbb\xbf" + SENTINEL.encode() + b"\r\n", SENTINEL),
+                           (b"", None), (b"\n", None), (b"\xff\xfe\n", None)):
+            with self.subTest(text=text), mock.patch.dict(jira._kept, {jira.EMAIL: "loop@shop.example"}, clear=True):
+                pipe = piped(text)
+                jira.read_token(pipe)
+                self.assertEqual(jira.credentials()[1], want)
+                self.assertRaises(OSError, os.fstat, pipe)
+                self.assertEqual(jira.sign_in_problem() is None, want is not None)
+
+    def test_a_pipe_nothing_comes_down_isnt_waited_on_for_ever(self):
+        for sent in (b"", SENTINEL.encode()):  # nothing, or a line that never ends
+            read, write = os.pipe()
+            os.write(write, sent)
+            with self.subTest(sent=sent), mock.patch.object(jira, "TOKEN_WAIT", 0.1), \
+                    mock.patch.dict(jira._kept, {jira.EMAIL: "loop@shop.example"}, clear=True):
+                jira.read_token(read)
+                self.assertIsNone(jira.credentials()[1])
+                self.assertIn("no Jira API token was piped in", jira.sign_in_problem())
+            os.close(write)  # held open until here, as by a wrapper script. The reader ends, and closes its end
+
+    def test_it_is_asked_for_at_a_terminal_and_never_when_it_couldnt_be_used(self):
+        kept = {jira.EMAIL: "loop@shop.example"}
+        with mock.patch.object(jira.os, "isatty", return_value=True), \
+                mock.patch.object(jira.getpass, "getpass", return_value=SENTINEL) as ask:
+            for system, known, asked in (("posix", kept, True), ("nt", kept, False), ("posix", {}, False),
+                                         ("posix", dict(kept, **{jira.IN_ENVIRONMENT: True}), False)):
+                ask.reset_mock()
+                with self.subTest(system=system, known=known), mock.patch.object(jira.os, "name", system), \
+                        mock.patch.dict(jira._kept, known, clear=True):
+                    jira.read_token(None)
+                    self.assertEqual((ask.called, jira.credentials()[1]), (asked, SENTINEL if asked else None))
+
+    def test_one_that_couldnt_be_used_is_never_read(self):
+        with mock.patch.dict(jira._kept, clear=True):  # no email
+            pipe = piped(SENTINEL.encode())
+            jira.read_token(pipe)
+            self.assertIsNone(jira.credentials()[1])
+            self.assertRaises(OSError, os.fstat, pipe)
+            self.assertIn("JIRA_EMAIL isn't set", jira.sign_in_problem())
+
+    def test_nothing_the_loop_starts_can_read_it_off_stdin(self):
+        code = ("import os, subprocess, sys; sys.path.insert(0, sys.argv[1]); from adapters.repo import jira; "
+                "jira.clear_environment(); pipe = jira.private_stdin(); "
+                "child = 'import os, sys; print(repr(sys.stdin.read()), os.path.exists(\"/dev/fd/%d\"))' % pipe; "
+                "print(subprocess.run([sys.executable, '-c', child], capture_output=True, text=True, "
+                "close_fds=False).stdout.strip()); jira.read_token(pipe); print(len(jira.credentials()[1]))")
+        out = subprocess.run([sys.executable, "-c", code, str(Path(loop.__file__).parent)], input=SENTINEL + "\n",
+                             env=dict(os.environ, JIRA_EMAIL="a@b.example"), capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.stdout.split("\n")[:2], ["'' False", str(len(SENTINEL))], out.stderr)
 
     def test_the_token_goes_in_one_header_to_atlassians_own_address(self):
         self.tracker().me()
@@ -96,11 +199,6 @@ class SignIn(OnJira):
                          "Basic " + base64.b64encode("loop@shop.example:{}".format(SENTINEL).encode()).decode())
         self.assertEqual(call["path"], "/{}/rest/api/3/myself".format(CLOUD))
         self.assertNotIn(SENTINEL, json.dumps([call["query"], call["body"], call["path"]]))
-
-    def test_a_missing_sign_in_stops_the_loop_before_it_starts_naming_the_variable(self):
-        del os.environ["JIRA_API_TOKEN"]
-        with self.assertRaisesRegex(adapters.AdapterError, "JIRA_API_TOKEN is not set"):
-            self.tracker()
 
     def test_settings_that_could_send_the_token_elsewhere_or_name_no_project_are_refused(self):
         for said in (None, "x", {}, {"cloud_id": CLOUD}, {"project": "SHOP"},
@@ -128,6 +226,8 @@ class SignIn(OnJira):
     def test_check_setup_loads_it_and_says_so(self):
         import check_setup
         self.assertEqual(check_setup.check_adapters(self.CFG)[0], "PASS")
+        as_written = {"tracker": "jira", "jira": self.CFG["jira"]}  # docs/jira.md's own example, with no labels in it
+        self.assertEqual(check_setup.check_adapters(as_written)[0], "PASS")
         if hasattr(check_setup, "check_sign_in"):  # not in a factory from 2026.12
             self.assertEqual(check_setup.check_sign_in(self.CFG, run=lambda argv: (0, ""))[0], "PASS")
             self.jira.permissions["ADD_COMMENTS"] = False
@@ -535,10 +635,34 @@ class EndToEnd(OnJira):
                        for p in (self.work / ".loop").rglob("*") if p.is_file())
         self.assertNotIn(SENTINEL, seen + kept + log)
 
+    def test_the_command_a_person_types_takes_the_token_through_a_pipe(self):
+        """The skeleton's own launcher, in a process of its own, with one line put in to reach the fake."""
+        root = Path(loop.__file__).resolve().parent.parent
+        if not (root / "factory").is_file():
+            self.skipTest("a skeleton from before ./factory")
+        shutil.copytree(root / "scripts", self.work / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        module = self.work / "scripts" / "adapters" / "repo" / "jira.py"
+        text = module.read_text(encoding="utf-8")
+        base = 'BASE = "https://api.atlassian.com/ex/jira"'
+        self.assertIn(base, text)
+        module.write_text(text.replace(base, "BASE = {!r}".format(self.jira.base)), encoding="utf-8")
+        # No ticket is ready, so it never gets as far as asking the code host about one.
+        for token, code, says in (("", 1, "no Jira API token was piped in"), (SENTINEL, 0, "nothing ready")):
+            with self.subTest(says=says):
+                self.assertEqual(self.jira.recorded, [])
+                done = subprocess.run([sys.executable, str(self.work / "scripts" / "cli.py"), "run", "--dry-run"],
+                                      cwd=str(self.work), input=token + "\n", capture_output=True, text=True, timeout=60,
+                                      env=dict(os.environ, JIRA_EMAIL="loop@shop.example"))
+                self.assertIn(says, done.stdout + done.stderr)
+                self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+                self.assertNotIn(SENTINEL, done.stdout + done.stderr)
+        self.assertEqual({call["authorization"] for call in self.jira.recorded},
+                         {"Basic " + base64.b64encode("loop@shop.example:{}".format(SENTINEL).encode()).decode()})
+
     def test_without_a_sign_in_the_loop_refuses_to_start(self):
-        del os.environ["JIRA_API_TOKEN"]
+        self.TOKEN = ""
         runner = loop.Loop(self.work)
-        self.assertIn("JIRA_API_TOKEN is not set", runner.adapter_problem)
+        self.assertIn("no Jira API token was piped in", runner.adapter_problem)
         self.assertNotIn(runner.run(once=True), (0, None))
         self.assertEqual(self.jira.recorded, [])
 

@@ -18,8 +18,8 @@
   "loop_keys": ["jira"],
   "setup": [
     "Check your factory is on 2027.01 or later: on an older one the extension refuses to run",
-    "Create an Atlassian API token for the account the loop works as, and set JIRA_EMAIL and JIRA_API_TOKEN where the loop starts, never in a file in the repo: docs/jira.md, Signing in",
+    "Create an Atlassian API token for the account the loop works as, and keep it in a keychain or a secret store, never in a file in the repo or in the environment: docs/jira.md, Signing in",
     "In loop.json, set \"tracker\" to \"jira\", and \"jira\" to your site's cloud_id and your project's key: docs/jira.md has the shape",
-    "Run ./factory check: it says so if the token doesn't work, or the account can't see the project, edit a ticket or comment"
+    "Run ./factory check with the token piped in, as docs/jira.md shows: it says so if the token doesn't work, or the account can't see the project, edit a ticket or comment"
   ]
 }

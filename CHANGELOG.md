@@ -8,6 +8,8 @@ Your factory's loop can take its work from a Jira Cloud project and open its pul
 requests on GitHub. The label `loop-ready` queues a ticket. An epic is worked child
 by child in backlog order, and the fields you name go into the ticket. The loop
 changes its own two labels and comments, and never moves a ticket to another status.
+You pipe the Jira API token to it as it starts. It refuses one in its environment,
+where other programs running as you could read it.
 
 It needs a factory on 2027.01 or later, and refuses to run on an older one, whose
 pull requests would close GitHub's own issue of the same number. It hasn't been

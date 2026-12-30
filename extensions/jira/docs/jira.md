@@ -21,24 +21,51 @@ A person's account works too.
 2. Create an API token for it with the scopes `read:jira-work`,
    `write:jira-work` and `read:jira-user`. A token lasts a year at most, so put
    its end date in your calendar.
-3. Keep the token in your password manager or your system's keychain. Give it
-   to the loop as it starts, with the account's email:
+3. Keep the token in your password manager or your system's keychain. For a
+   Mac's keychain, run these two lines one at a time. Copy the token once the
+   first is waiting, paste it and press Return; nothing shows:
 
    ```bash
-   export JIRA_EMAIL="the account's email"
-   export JIRA_API_TOKEN="$(security find-generic-password -s jira-loop -w)"   # macOS, from the keychain
-   ./factory run
+   read -rs JIRA_TOKEN
+   printf 'add-generic-password -U -s jira-loop -a %s -w %s\n' "$USER" "$JIRA_TOKEN" | security -i; unset JIRA_TOKEN
    ```
 
-Never put the token in `loop.json`, or in any file in the repo.
+   Don't type it at the prompt `security` gives by itself. That keeps 128
+   characters, says nothing, and Jira then refuses the token with `HTTP 401`.
+4. In your own terminal, so the token never goes into a conversation with an
+   agent, pipe it to each command that reaches Jira, with the account's email set
+   for that command alone:
 
-The loop takes both variables out of its environment before it starts anything,
-so your agents, tests and hooks aren't given the token. That isn't a wall. An
-agent runs as the same user as the loop, so it could read what that user can,
-including your keychain, or on Linux the loop's own starting environment. If
-you need a wall, run the agents as another user or on another machine.
+   ```bash
+   jira() { security find-generic-password -s jira-loop -w | JIRA_EMAIL="the account's email" "$@"; }
 
-The token goes only to `api.atlassian.com`, in a header. It's never
+   jira ./factory check
+   jira ./factory run
+   ```
+
+   With another password manager, or in a pipeline, use the command that prints
+   the secret in place of `security`. Without the pipe it asks for the token, and
+   nothing shows as you type. On Windows it doesn't ask, so pipe it.
+
+Never put the token in `loop.json`, or in any file in the repo. The loop refuses
+one in its environment, as `JIRA_API_TOKEN`: other programs running as you can
+read a process's environment.
+
+The loop takes the sign-in off its environment and its input before it starts
+anything, so your agents, tests and hooks aren't given the token. That isn't a
+wall. An agent runs as the same user as the loop, so it could read what that
+user can, including your keychain. If you need a wall, run the agents as another
+user or on another machine.
+
+The start buttons in `monitor` and `voice` can't pass a token on, so on Jira
+they say the loop couldn't sign in. Start it with the command above.
+
+`review-replies` works by hand on Jira, not as the loop's hook, since the loop
+gives its sign-in to nothing it starts. In `strict` mode a piped command can't
+also ask you for a yes, so leave out the pipe and type the token when it asks:
+`JIRA_EMAIL="the account's email" ./factory replies run`.
+
+It's held in memory and goes only to `api.atlassian.com`, in a header. It's never
 written to a file, a log, a comment or a command line.
 
 ## loop.json
@@ -64,7 +91,7 @@ extension and give each repo a ready label of its own. Its `docs/projects.md`,
 *Several repos on one Jira or Azure Boards project*, has how. An epic's children
 are all built in the repo the epic was labelled for.
 
-Then run `./factory check`. It says so if the token doesn't work, the project
+Then run `./factory check` with the token piped in, as above. It says so if the token doesn't work, the project
 can't be seen, or the account can't edit or comment.
 
 ## Labels
@@ -118,8 +145,8 @@ comments why.
 ## In the skeleton's container
 
 Its firewall blocks Jira until you add `"egress_allow": ["api.atlassian.com"]`
-to `loop.json`. Pass the sign-in in with `-e JIRA_EMAIL -e JIRA_API_TOKEN`. This
-hasn't been tried yet.
+to `loop.json`. Pass the email with `-e JIRA_EMAIL`, and pipe the token to
+`docker run -i`. This hasn't been tried yet.
 
 ## Not covered
 
