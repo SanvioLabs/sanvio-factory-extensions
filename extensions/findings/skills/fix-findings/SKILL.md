@@ -42,7 +42,9 @@ Ask for what's missing, in one message:
    Leave the `Findings:` line exactly as it is: the check reads it.
 6. **Look for the check.** If `loop.json` has no `findings` scan for this repo and
    tool, or no `verify` hook, say that nothing will scan the fixes again, and
-   show the two entries from the guide. The person adds them.
+   show the scan entry from the guide, which the person adds. For the hook, show
+   them what `./factory hooks on findings` prints, and add `--yes` only after
+   they've said yes to it.
 7. **Ask which to open.** Open only those, with `gh issue create -R <owner/name>
    --title <the first line> --body-file <the rest>`. Leave `loop-ready` off:
    [`loop-control`](../loop-control/SKILL.md) checks a ticket before it goes on.
