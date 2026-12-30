@@ -173,6 +173,38 @@ class Columns(unittest.TestCase):
                 self.assertEqual(self.column(found, 50, running=False, said=seen([], []))[0], "you")
         self.assertEqual(self.column(status(row(50, "blocked", epic=47)), 50, said=seen([47], [50])), ("you", "blocked"))
 
+    def test_column_for_an_open_pull_request_isnt_hidden_by_a_ready_label(self):
+        """The loop leaves such an issue until the pull request is merged or closed, so a person is what it waits for."""
+        found = status(row(4, "pr", pr=PR), queue=[4])
+        one = cards(found, said=seen([4], [], prs={PR: "open"}))[4]
+        self.assertEqual((one["column"], one["kind"], one["pr"]), ("you", "pr", PR))
+        self.assertIn("until this is merged or closed", one["why"])
+        self.assertEqual(self.column(found, 4, said=seen([4], [], prs={PR: "merged"})), ("waiting", ""))
+
+    def test_a_blocked_issue_back_on_the_loop_still_says_why_it_stopped(self):
+        one = cards(status(row(4, "blocked", note="still failing")), said=seen([4], []))[4]
+        self.assertEqual((one["column"], one["why"]), ("waiting", "Last time it stopped because: still failing"))
+
+    def test_column_for_a_sub_issue_someone_closed_or_unblocked_while_its_epic_is_on_the_loop(self):
+        now = time.time()
+        for state in ("stopped", "interrupted", "blocked"):
+            found = status(row(50, state, epic=47, note="why"))
+            with self.subTest(state):
+                closed = seen([47], [], states={50: ("closed", now)})
+                self.assertEqual(self.column(found, 50, running=False, said=closed), ("done", "skipped"))
+                self.assertEqual(self.column(found, 50, running=False, said=seen([47], [])), ("waiting", ""))
+
+    def test_column_ignores_a_closed_answer_older_than_the_loops_word(self):
+        found, before = status(row(4, "stopped")), time.time() - 3600
+        said = seen([], [], states={4: ("closed", before)})
+        self.assertEqual(self.column(found, 4, said=said), ("you", "off"))
+
+    def test_a_card_survives_what_only_a_hand_could_have_written(self):
+        for more in ({"epic": []}, {"epic": {}}, {"recorded": [PR, [1]]}, {"recorded": [PR, "elsewhere"]}):
+            for state in ("stopped", "pr"):
+                with self.subTest(more, state=state):
+                    self.assertIn(4, cards(status(row(4, state, pr=PR, **more)), said=seen([5], [])))
+
     def test_a_malformed_status_loses_no_other_card(self):
         for bad in (None, 3, "x", {}, {"number": "4"}, {"number": True}, {"number": -1}, {"number": 4, "step": []},
                     {"number": 4, "state": {}}):
@@ -204,6 +236,7 @@ class Tracker:
 
     def __init__(self):
         self.asked, self.down = [], False
+        self.at, self.nobody = "https://github.com/o/r", False
         self.waiting, self.stuck, self.states, self.prs, self.text = [], [], {}, {}, "Try once more."
         self.name = "Add a retry"
         self.who, self.kids, self.marked, self.comment_text = [], [], [], "Yes."
@@ -220,7 +253,12 @@ class Tracker:
                  "state": "open"} for n in numbers]
 
     def me(self):
+        if self.nobody:  # as a GitHub App, which has no user to read
+            raise adapters.AdapterError("read who is signed in", "github", "HTTP 403")
         return self.answer("me", "pat")
+
+    def home(self):
+        return self.answer("home", self.at)
 
     def ready(self):
         return self.answer("ready", self.items(self.waiting))
@@ -353,7 +391,7 @@ class Unread(Files):
         self.assertEqual(found[0]["column"], "you")
         self.assertEqual(len(about["problems"]), 2)
         self.assertTrue(all("Never read since this page started." in p for p in about["problems"]))
-        self.assertEqual(self.tracker.asked, ["me", "pr " + PR])  # each side stops at its first failure
+        self.assertEqual(self.tracker.asked, ["me", "ready", "home"])  # each side stops at the first it needs
 
     def test_unread_when_an_adapter_breaks_in_its_own_way(self):
         self.write(status())
@@ -378,6 +416,64 @@ class Unread(Files):
         self.write(status(row(4, "blocked", note="x")))
         self.assertEqual(repo.view()[0]["problems"], [])
 
+    def test_unread_who_is_signed_in_costs_nothing_else(self):
+        """The loop works without it too, and only leaves an issue that's assigned to someone."""
+        self.write(status())
+        self.tracker.nobody, self.tracker.waiting, self.tracker.stuck = True, [5, 6], [7]
+        items = Tracker.items
+        self.tracker.items = lambda numbers: [dict(i, assignees=["kim"] if i["number"] == 6 else []) for i in items(numbers)]
+        about, found = self.look(self.repo())
+        self.assertEqual({c["number"]: c["column"] for c in found}, {5: "waiting", 7: "you"})
+        self.assertEqual(about["problems"], [])
+
+    def test_unread_status_that_is_too_deep_or_too_big(self):
+        for text in ("[" * 200000 + "]" * 200000, json.dumps(status(queue=[5])) + " " * monitor.STATUS_MOST):
+            (self.dir / "status.json").write_text(text)
+            about, found = self.look(self.repo())
+            self.assertEqual(found, [])
+            self.assertIn("can't be read", about["problems"][0])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no pipes on disk here")
+    def test_unread_a_pipe_and_never_waits_on_it(self):
+        os.mkfifo(self.dir / "status.json")
+        (self.dir / "issue-4").mkdir()
+        os.mkfifo(self.dir / "issue-4" / "plan.md")
+        repo, said = self.repo(), []
+        looks = threading.Thread(target=lambda: said.extend([repo.view()[0]["problems"][0], repo.files(4)]), daemon=True)
+        looks.start()
+        looks.join(10)
+        self.assertEqual(said, ["Its status file can't be read. Never read since this page started.", []])
+
+    def test_a_huge_file_is_read_only_as_far_as_its_shown(self):
+        self.write(status(row(4, "pr", pr=PR)))
+        for name in ("diff.patch", "test-output.txt"):
+            with open(self.issue_file(4, name, "start"), "r+b") as out:
+                out.seek(60000000)
+                out.write(b"end")
+        read, most = os.fdopen, []
+
+        def counted(fd, mode):
+            file = read(fd, mode)
+            most.append(file)
+            return mock.MagicMock(wraps=file, __enter__=lambda _: mock.Mock(wraps=file, read=lambda n: self.assertLess(
+                n, 1000000) or file.read(n)), __exit__=lambda *_: file.close())
+        with mock.patch.object(monitor.os, "fdopen", counted):
+            found = {f["title"].split(",")[0]: f["text"] for f in self.repo().files(4)}
+        self.assertEqual(len(most), 2)
+        self.assertTrue(found["Tests"].endswith("end"))
+        self.assertTrue(found["Changes"].startswith("start"))
+        self.assertIn("only the first part", found["Changes"])
+
+    def test_a_dead_runs_issue_isnt_being_worked_on_while_the_next_run_starts(self):
+        """The new loop has the lock, and hasn't written status.json yet: its pre:loop hooks are running."""
+        self.write(dict(status(row(4, "working", "BUILD"), queue=[4]), running=True, pid=111))
+        self.tracker.waiting = [4]
+        with mock.patch.object(loop, "running", return_value=True):
+            for holder, column in (("222", "waiting"), ("111", "building"), ("", "building")):
+                (self.dir / "lock").write_text(holder)
+                with self.subTest(holder):
+                    self.assertEqual(self.look(self.repo())[1][0]["column"], column)
+
     def test_a_loop_never_run_is_not_a_problem(self):
         about, found = self.look(self.repo())
         self.assertEqual((about["says"], about["problems"], found), ("not run yet", [], []))
@@ -391,10 +487,10 @@ class Asking(Files):
         repo = self.repo()
         for _ in range(5):
             self.look(repo)
-        self.assertEqual(self.tracker.asked, ["me", "ready", "blocked", "pr " + PR])
+        self.assertEqual(self.tracker.asked, ["me", "ready", "blocked", "home", "pr " + PR])
         repo.asked -= monitor.ASK_EVERY + 1
         self.look(repo)
-        self.assertEqual(self.tracker.asked[4:], ["ready", "blocked", "pr " + PR])  # who it is doesn't change
+        self.assertEqual(self.tracker.asked[5:], ["ready", "blocked", "pr " + PR])  # who and where it is don't change
 
     def test_a_look_never_waits_for_the_tracker(self):
         self.write(status(queue=[4]))
@@ -419,6 +515,24 @@ class Asking(Files):
         repo.asked = None
         self.look(repo)
         self.assertEqual([q for q in self.tracker.asked if q.startswith("pr")], ["pr " + PR])
+
+    def test_a_pull_request_on_another_site_is_never_linked_or_asked_about(self):
+        """Code the loop ran could have written it in status.json. gh would take a token there."""
+        links = ("https://evil.example/o/r/pull/1", "https://github.com@evil.example/o/r/pull/1",
+                 "https://github.com:8443/o/r/pull/1", "https://github.com.evil.example/o/r/pull/1", PR,
+                 "https://GitHub.com/new-name/r/pull/2")
+        self.write(status(*[row(n, "pr", pr=link) for n, link in enumerate(links, 1)]))
+        found = {c["number"]: c for c in self.look(self.repo())[1]}
+        self.assertEqual([found[n]["pr"] for n in range(1, 7)], [None] * 4 + list(links[4:]))
+        self.assertEqual({c["column"] for c in found.values()}, {"you"})
+        self.assertEqual([q for q in self.tracker.asked if q.startswith("pr")], ["pr " + link for link in links[4:]])
+
+    def test_a_code_host_that_cant_say_where_it_is_links_nothing_and_says_so(self):
+        self.write(status(row(4, "pr", pr=PR)))
+        self.tracker.at = None
+        about, found = self.look(self.repo())
+        self.assertIsNone(found[0]["pr"])
+        self.assertIn("no pull request is linked", about["problems"][0])
 
     def test_a_blocked_issue_someone_closed_is_done(self):
         self.write(status(row(4, "blocked", note="x")))
@@ -620,6 +734,43 @@ class Projects(Files):
         (self.root / "projects" / "blog" / ".git").mkdir(parents=True)
         self.assertIn("blog", [r["key"] for r in self.page.state()["repos"]])
 
+    def test_a_loop_that_cant_be_shown_leaves_the_others(self):
+        view = monitor.Repo.view
+
+        def breaks(repo):
+            if repo.key == "shop":
+                raise RecursionError
+            return view(repo)
+        with mock.patch.object(monitor.Repo, "view", breaks), contextlib.redirect_stderr(io.StringIO()):
+            found = self.page.state()
+        about = {r["key"]: r for r in found["repos"]}
+        self.assertEqual(set(about["shop"]), set(about["."]))
+        self.assertIn("can't be read (RecursionError)", about["shop"]["problems"][0])
+        self.assertIn((".", 4), {(c["repo"], c["number"]) for c in found["cards"]})
+
+    def test_a_changed_setting_costs_no_card_while_the_tracker_is_down(self):
+        self.page.projects = lambda: (None, [])
+        settings = self.root / "loop.json"
+        with mock.patch.object(threading.Thread, "start", lambda thread: thread.run()):
+            self.tracker.waiting, self.tracker.stuck = [4, 5], [31]
+            self.page.state()
+            self.tracker.down = True
+            for n, (text, why) in enumerate((('{"max_rounds": 2}', "HTTP 502"), ("[1]", "loop.json can't be read"),
+                                             ("{", "loop.json can't be read"), ('{"max_rounds": 3}', "HTTP 502"))):
+                settings.write_text(text)
+                os.utime(settings, (n + 1, n + 1))
+                self.page.state()
+                found = self.page.state()
+                with self.subTest(text):
+                    self.assertEqual({c["number"]: c["column"] for c in found["cards"]}, {4: "waiting", 5: "waiting", 31: "you"})
+                    self.assertTrue(any(why in p for p in found["repos"][0]["problems"]), found["repos"][0]["problems"])
+                    self.assertFalse(any("Never read" in p for p in found["repos"][0]["problems"]))
+            # Another label is another list, so the old one isn't shown as its answer.
+            settings.write_text('{"ready_label": "go"}')
+            os.utime(settings, (9, 9))
+            self.page.state()
+            self.assertEqual({c["number"] for c in self.page.state()["cards"]}, {4})
+
     def test_a_projects_module_that_breaks_leaves_the_factorys_own(self):
         with mock.patch.dict(sys.modules, projects=None), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual([r["key"] for r in self.page.state()["repos"]], ["."])
@@ -637,6 +788,7 @@ with open(here / "calls.txt", "a") as out:
     out.write(" ".join([Path(__file__).name] + sys.argv[1:]) + "\\n")
 if "--dry-run" in sys.argv:
     print((here / "ready.txt").read_text(encoding="utf-8"))
+    sys.exit(int((here / "ready-exit.txt").read_text()) if (here / "ready-exit.txt").exists() else 0)
 elif sys.argv[1] == "run":
     code = (here / "exit.txt").read_text()
     time.sleep(3) if code == "0" else sys.exit("why it ended")
@@ -941,14 +1093,36 @@ class StartAndStop(Acting):
 
     def test_the_loop_that_cant_start_says_why(self):
         self.ready("2026-12-24T09:00:00 ERROR - stop_on_block must be true or false in loop.json")
+        (self.root / "ready-exit.txt").write_text("1")
         said = self.page.ask(".", "start", None)
         self.assertNotIn("code", said)
         self.assertEqual(said["says"], ["- stop_on_block must be true or false in loop.json"[2:]])
+        (self.root / "ready-exit.txt").unlink()
         self.ready('2026-12-24T09:00:00 INFO #12 DISCOVER would pick "Add a retry"')
         (self.root / "exit.txt").write_text("1")
         ended = self.page.yes(self.page.ask(".", "start", None)["code"])
         self.assertIn("ended as soon as it started", ended["title"])
         self.assertEqual(ended["says"], ["why it ended"])
+
+    def test_the_loop_can_start_when_the_dry_run_couldnt_read_something(self):
+        """It exits 0 then: a GitHub App has no user to read, and the loop works without."""
+        self.ready("2026-12-24T09:00:00 ERROR - github could not read who is signed in: HTTP 403\n"
+                   "2026-12-24T09:00:00 INFO - IDLE nothing ready")
+        said = self.page.ask(".", "start", None)
+        self.assertIn("code", said)
+        self.assertIn("It found nothing to take. It also said: github could not read who is signed in: HTTP 403. It looks",
+                      said["says"][0])
+
+    def test_the_loop_isnt_stopped_on_an_issue_the_message_didnt_name(self):
+        self.running = True
+        self.write(status(row(7, "working", "BUILD"), queue=[7]))
+        said = self.page.ask(".", "stop", None)
+        self.write(status(row(8, "working", "SHAPE"), row(7, "pr", pr=PR), queue=[8]))
+        again = self.page.yes(said["code"])
+        self.assertEqual(self.calls(), [])
+        self.assertIn("moved on", again["says"][0])
+        self.assertIn("It's working on #8", again["says"][1])
+        self.assertTrue(self.page.yes(again["code"])["done"])
 
     def test_the_loop_stops_only_on_a_yes(self):
         for running, why in ((False, "It isn't running."), (None, "can't tell")):
@@ -1276,9 +1450,99 @@ class Page(unittest.TestCase):
         self.assertEqual(len(re.findall(r"<(?:script|style)\b", self.page)), 2)
         self.assertIsNone(re.search(r"<[^>]+\s(?:style|on[a-z]+)=", self.page))  # the policy would drop them unseen
 
+    def test_page_fits_a_narrow_screen(self):
+        self.assertRegex(self.page, r"@media ?\(max-width: ?1000px\)")  # the width its script puts Needs you first at
+        self.assertIn('matchMedia("(max-width:1000px)")', self.page)
+
     def test_page_has_a_lane_for_every_column(self):
         lanes = re.search(r"const LANES = (.*?);\n", self.page, re.S).group(1)
         self.assertEqual(tuple(re.findall(r'\["(\w+)", "', lanes)), monitor.COLUMNS)
+
+
+@needs_core
+@unittest.skipUnless(shutil.which("node"), "node isn't on this machine")
+class Script(unittest.TestCase):
+    """What the page's own script does, in node, with a stand-in for the few parts of a browser it uses."""
+
+    BROWSER = """
+class Made {
+  constructor(tag) { Object.assign(this, {tag, kids: [], dataset: {}, options: [], value: "", isOpen: false, on: {}}); }
+  get textContent() { return this.kids.map(kid => kid.textContent ?? String(kid)).join(""); }
+  set textContent(text) { this.kids = [text]; }
+  get text() { return this.textContent; }
+  get lastChild() { return this.kids.at(-1); }
+  get open() { return this.isOpen; }
+  append(...kids) { this.kids.push(...kids); }
+  prepend(...kids) { this.kids.unshift(...kids); }
+  replaceChildren(...kids) { this.kids = kids; }
+  before() {} replaceWith() {} setAttribute() {} focus() {}
+  showModal() { this.isOpen = true; }
+  close() { this.isOpen = false; (this.on.close || (() => {}))(); }
+  addEventListener(name, run) { this.on[name] = run; }
+  all() { return this.kids.flatMap(kid => kid instanceof Made ? [kid, ...kid.all()] : []); }
+}
+const byId = {}, asked = [], replies = {};
+const document = {getElementById: id => byId[id] ??= new Made(id), createElement: tag => new Made(tag), hidden: false,
+  querySelectorAll: () => [], addEventListener() {}, activeElement: null};
+const location = {hash: "#k"}, history = {replaceState() {}}, sessionStorage = {setItem() {}, getItem: () => "k"};
+const matchMedia = () => ({matches: false, addEventListener() {}}), addEventListener = () => {}, scrollTo = () => {};
+const scrollX = 0, scrollY = 0;
+document.getElementById("repo").options = [new Made("option")];
+const reply = found => ({ok: true, json: async () => found});
+const fetch = (path, how) => {
+  asked.push([path, how && how.body ? JSON.parse(how.body) : null]);
+  return replies[path] ? replies[path](how) : new Promise(() => {});
+};
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const press = words => byId.box.all().filter(kid => kid.tag === "button" && kid.textContent === words && !kid.disabled)
+  .map(kid => kid.onclick()).length;
+const told = [];
+"""
+
+    def play(self, doing, change=lambda text: text):
+        page = monitor.PAGE.read_text(encoding="utf-8")
+        script = re.search(r'<script nonce="__NONCE__">\n(.*?)</script>', page, re.S).group(1).replace('"use strict";', "", 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "page.js"
+            path.write_text('"use strict";' + self.BROWSER + change(script) + "\n(async () => {" + doing + """
+  console.log(JSON.stringify(told)); process.exit(0); })();""", encoding="utf-8")
+            done = subprocess.run([shutil.which("node"), str(path)], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    OFFER = """replies["/api/ask"] = () => %s.then(() => reply({title: "Start?", says: [], yes: "Yes, start it", code: "c1"}));"""
+
+    def test_script_sends_a_yes_only_when_its_button_is_pressed(self):
+        """REQ-006, on the page's side."""
+        said = self.play(self.OFFER % "Promise.resolve()" + """
+          replies["/api/yes"] = async () => reply({title: "Started", says: [], done: true});
+          const yeses = () => asked.filter(a => a[0] === "/api/yes");
+          ask(".", "start"); await wait(50);
+          told.push(byId.box.open, press("Yes, start it"));  // not at once: it can appear under a click for something else
+          await wait(800); told.push(yeses().length);
+          told.push(press("Yes, start it"), press("Yes, start it")); await wait(50); told.push(yeses(), byId.box.open);""")
+        self.assertEqual(said, [True, 0, 0, 1, 0, [["/api/yes", {"code": "c1"}]], False])
+
+    def test_script_doesnt_bring_back_a_message_someone_closed(self):
+        said = self.play(self.OFFER % "wait(100)" + """
+          ask(".", "start"); await wait(20); byId.box.close(); await wait(200); told.push(byId.box.open);""")
+        self.assertEqual(said, [False])
+
+    def test_script_looks_every_2_seconds_and_says_when_it_last_could(self):
+        """REQ-001 and REQ-005: a monitor that has frozen never answers, and never fails either."""
+        script = self.play("told.push(EVERY, TOO_LONG);")
+        self.assertLessEqual(script[0], 3000)
+        self.assertLessEqual(script[1], 30000)
+        said = self.play("""
+          await wait(60); told.push(byId.said.textContent);
+          replies["/api/state"] = how => new Promise((_, no) => how.signal.addEventListener("abort", () => no(new Error("late"))));
+          await wait(300); told.push(byId.said.textContent, asked.length);
+          await wait(300); told.push(asked.length);""", lambda text: re.sub(
+            r"const EVERY = \d+, TOO_LONG = \d+;", 'const EVERY = 20, TOO_LONG = 50;\n'
+            'replies["/api/state"] = async () => reply({repos: [], cards: []});', text))
+        self.assertEqual(said[0], "")
+        self.assertRegex(said[1], r"lost the monitor.* What it shows is from \d")
+        self.assertGreater(said[3], said[2])
 
 
 class Starting(unittest.TestCase):

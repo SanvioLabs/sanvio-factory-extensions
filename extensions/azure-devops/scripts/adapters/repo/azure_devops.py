@@ -840,6 +840,9 @@ class CodeHost(AzureSide, adapters_repo.CodeHost):
             "description": text, "workItemRefs": [{"id": str(number)}]}) or {}
         return self.link(made)
 
+    def home(self):
+        return (self.ask("read the repository's address", "repository") or {}).get("webUrl")
+
     def pr_state(self, link):
         found = self.LINK.fullmatch(str(link).strip())
         if not found:

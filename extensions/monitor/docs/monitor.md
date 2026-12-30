@@ -39,7 +39,7 @@ Each button shows a message first, and nothing changes until you say yes to it.
 | **Show it first**, beside an issue's number | The issue's whole text and comments, and its open sub-issues' text | Adds the ready label |
 | **Try again**, on a blocked card | Why it stopped, and the same text as it is now | Takes the blocked label off and adds the ready one |
 | **Start the loop** | The issue it would take first, or what it would wait for, and that it uses your model account | What `./factory run` does. It keeps going after you close the page |
-| **Stop the loop** | The issue it's on | What `./factory stop` does: it ends at its next step |
+| **Stop the loop** | The issue it's on | What `./factory stop` does: it ends at its next step. If it has moved to another issue since, it asks you again |
 
 Read an issue before you say yes. An agent follows its text with nobody watching.
 The message points out hidden comments and characters you can't see. If the
@@ -61,6 +61,9 @@ finishes, turn on this extension's two hooks, then stop the loop and start it ag
 ./factory hooks on monitor
 ```
 
+A project with `hooks` of its own in `loop.json` runs those instead, so copy the two
+entries into its list as well.
+
 Each issue that ends, and each pull request that's merged or closed, then adds one
 line to `.loop/history.jsonl`, every project's included. A line holds the repo, the
 issue's number, how it ended, its rounds, tests and review results, minutes and cost,
@@ -79,10 +82,13 @@ until you delete it.
 
 ## When the page isn't sure
 
-- **It can't tell if a loop is running.** A loop in a container or on another
-  machine has a lock this machine can't check. The page says so, says when that
-  loop last wrote anything, and leaves the card at its last step. It has no
-  Start button then, since two loops could work the same issue.
+- **It can't tell if a loop is running.** A loop on another machine, or in a container
+  on a Mac or Windows, has a lock this machine can't check. The page says so, says
+  when that loop last wrote anything, and leaves the card at its last step. It has no
+  Start or Stop button then: two loops could work the same issue, and you stop that one
+  where you started it. On Linux the page can see a loop in a container while it runs.
+- **It can't say where a pull request is.** It links one only on your code host's own
+  site, never on another site that something wrote in the loop's files.
 - **It couldn't read something.** The last cards stay, and the page says what it
   couldn't read and when it last could.
 

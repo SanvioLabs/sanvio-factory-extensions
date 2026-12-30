@@ -824,6 +824,9 @@ class AzureRepos(OnBoards):
         self.assertEqual(self.fake.recorded[-1]["path"],
                          "/fabrikam-example/Fabrikam%20Fiber/_apis/git/repositories/web/pullrequests")
 
+    def test_home_is_where_its_pull_requests_are(self):
+        self.assertEqual(self.host().home() + "/pullrequest/{}", self.URL)
+
     def test_open_pr_is_the_active_one_from_the_branch_and_never_a_forks(self):
         self.boards.pull(101, source="loop/issue-4", fork=True)
         self.boards.pull(102, source="loop/issue-4", status="abandoned")

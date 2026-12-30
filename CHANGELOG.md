@@ -24,7 +24,7 @@ its plan, tests, review and changes. It covers every project when `projects` is 
 From the page you can also put an issue on the loop, try a blocked one again, and
 start or stop the loop. Each shows a message first and does nothing until you say
 yes. An issue's whole text is shown before it's labelled, and if it changes while
-you read, it's shown again.
+you read, it's shown again. It works where the loop is signed in as a GitHub App too.
 
 It can also keep a history of what the loop finishes, for charts in a later release:
 one line for each issue and each pull request, with no titles or text. That's off
