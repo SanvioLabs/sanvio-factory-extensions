@@ -26,6 +26,16 @@ def command_problems(folder, found, skeleton):
         extensions.check_commands(commands, {item["to"] for item in found["files"]})
     except extensions.Refused as why:
         wrong.append(str(why))
+    if hasattr(extensions, "check_hooks"):  # from 2027.01
+        try:
+            extensions.check_hooks(found.get("hooks", {}), {item["to"] for item in found["files"]})
+        except extensions.Refused as why:
+            wrong.append(str(why))
+    if hasattr(extensions, "check_modes"):  # the same
+        try:
+            extensions.check_modes(found.get("modes", {}))
+        except extensions.Refused as why:
+            wrong.append(str(why))
     known = json.loads((skeleton / "extensions" / "known.json").read_text(encoding="utf-8")).get(folder.name)
     if known is not None and sorted(known.get("commands", [])) != sorted(commands):
         wrong.append("known.json in the skeleton gives its commands as {}, and extension.json as {}".format(
@@ -52,12 +62,30 @@ def problems(folder, found, check_to, skeleton):
     held.discard((folder / "extension.json").relative_to(ROOT).as_posix())
     wrong += ["{} isn't in its folder".format(path) for path in sorted(listed - held)]
     wrong += ["{} isn't in its extension.json, so no factory would get it".format(path) for path in sorted(held - listed)]
+    cores = set(subprocess.run(["git", "ls-files"], cwd=str(skeleton), stdout=subprocess.PIPE, check=True).stdout.decode().split("\n"))
     for item in found["files"]:
         check_to(item["to"])
+        if item["to"] in cores:  # `add` refuses to write over a file it didn't bring
+            wrong.append("{} is in the skeleton already, so no factory could add this".format(item["to"]))
     wrong += command_problems(folder, found, skeleton)
     if not any(item["to"].startswith("tests/test_") for item in found["files"]):
         wrong.append("it has no tests")
     return wrong
+
+
+def expanded(found, folder, extensions):
+    """extension.json with each folder entry, one ending in /, replaced by every file in it, as when a factory adds it."""
+    found["files"] = extensions.expand(found["files"], sorted(
+        path.relative_to(ROOT).as_posix() for path in folder.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"))
+    return found
+
+
+def place(files, skeleton):
+    for item in files:
+        to = skeleton / item["to"]
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(str(ROOT / item["from"]), str(to))
 
 
 def old_folder(root=ROOT):
@@ -84,20 +112,16 @@ def main(argv):
         if argv[1:] and folder.name not in argv[1:]:
             continue
         print("== " + folder.name, flush=True)
-        found = extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8"))
-        # A folder entry, one ending in /, stands for every file in it, as it does when a factory adds it.
-        found["files"] = extensions.expand(found["files"], sorted(
-            path.relative_to(ROOT).as_posix() for path in folder.rglob("*")
-            if path.is_file() and "__pycache__" not in path.parts and path.name != ".DS_Store"))
+        found = expanded(extensions.read_extension((folder / "extension.json").read_text(encoding="utf-8")), folder, extensions)
         wrong = problems(folder, found, extensions.check_to, skeleton)
         if wrong:
             print("\n".join(wrong), flush=True)
             failed.append(folder.name)
             continue
-        for item in found["files"]:
-            to = skeleton / item["to"]
-            to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(str(ROOT / item["from"]), str(to))
+        for need in found["requires"]:  # a factory has these on first
+            theirs = extensions.read_extension((ROOT / "extensions" / need / "extension.json").read_text(encoding="utf-8"))
+            place(expanded(theirs, ROOT / "extensions" / need, extensions)["files"], skeleton)
+        place(found["files"], skeleton)
         tests = [item["to"][:-len(".py")].replace("/", ".") for item in found["files"]
                  if item["to"].startswith("tests/test_")]
         if subprocess.run([sys.executable, "-m", "unittest", "-v"] + tests, cwd=str(skeleton)).returncode:

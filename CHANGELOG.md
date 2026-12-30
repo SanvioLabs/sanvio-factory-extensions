@@ -14,6 +14,121 @@ or later. Nothing is recorded, and no model is asked, until you turn it on.
 **Do:** nothing, unless you want it: `./factory add decisions`, then
 `./factory decisions on`.
 
+## 2026-12-29 · usage: what your agents used, and about what it cost
+
+A new extension. `./factory usage` adds up the tokens and dollars of the loop's
+sessions by agent, model, repo, step, day or issue. Where an agent gives no
+dollars, as Codex doesn't, it estimates them from a price list and says so. A
+session it can't price is counted as unknown, never as $0. `--compare` shows the
+same tokens at other models' prices. `./factory usage sessions on` counts your own
+Claude Code and Codex sessions in this factory too, from then on.
+
+**Do:** needs version 2027.01 of the factory, which keeps the records. Then
+`./factory add usage` and `./factory usage`.
+
+## 2026-12-29 · monitor: see what the loop is doing, and run it, on a page
+
+A new extension. `./factory monitor` opens a page on your own machine with a column
+for each step of the loop, and a card for each issue. One column, *Needs you*, holds
+the pull requests to review and the issues that stopped, with why. Choose a card for
+its plan, tests, review and changes. It covers every project when `projects` is on.
+
+From the page you can also put an issue on the loop, try a blocked one again, and
+start or stop the loop. Each shows a message first and does nothing until you say
+yes. An issue's whole text is shown before it's labelled, and if it changes while
+you read, it's shown again.
+
+It can also keep a history of what the loop finishes, for charts in a later release:
+one line for each issue and each pull request, with no titles or text. That's off
+until you turn it on.
+
+`azure-devops` can now read one work item with its comments, which those buttons need.
+
+**Do:** it needs a factory on 2027.01. Then `./factory add monitor`, and
+`./factory monitor`. To start the history, run `./factory hooks on monitor`, then stop
+the loop and start it again. It can't be filled in later. On Azure DevOps, run `./factory update azure-devops` too.
+
+## 2026-12-29 · agents: build with OpenCode, Goose, Copilot CLI or Kiro
+
+A new extension. One line in `loop.json` has the loop build with another coding
+agent, or with a model on your own machine, and plan and review with one too.
+`./factory agents check <tool> <model>` prints the line. Each tool is held to the
+issue's checkout, and nothing is said to work that hasn't built an issue here.
+
+**Do:** nothing. It needs a factory on 2027.01.
+
+## 2026-12-29 · aws-code-review: AWS's review agents on your rules
+
+A new extension, for teams that use the AWS Security Agent or the AWS DevOps Agent.
+It writes the files those agents read from one set of rules, can check in CI that they
+still match, and keeps the findings your team has accepted, each with a reason and a
+date to look again. None of that calls AWS.
+
+If you turn its hook on, the Security Agent also scans each change before its pull
+request opens, and serious findings go back to the builder. That uploads your code to
+your own AWS account, and AWS may charge for it. It needs a factory on 2027.01, and
+hasn't run against a real account yet.
+
+**Do:** nothing. To try it: `./factory add security-review`, merge that, then
+`./factory add aws-code-review`.
+
+## 2026-12-29 · aws-well-architected-review: how sound is your system on AWS?
+
+A new extension. Ask your agent for a "Well-Architected review" and it goes through
+AWS's 50 questions with you: it reads the infrastructure code, asks what code can't
+show, and writes a report where every answer has a source and every unknown is
+listed. It ends in up to five draft tickets. It needs no AWS account. If your
+support plan includes AWS's own automated review, it can add that too. That part
+hasn't run against a real account yet.
+
+**Do:** nothing. To try it: `./factory add aws-well-architected-review`.
+
+## 2026-12-29 · security-review: read each change as an attacker would
+
+A new extension. Once a change passes its tests and the loop's own review, a
+second reviewer looks for ways to abuse it. A serious finding, with the attack
+written out, goes back to the builder before the pull request opens. In the loop
+it needs a factory on 2027.01. By hand, `./factory security review projects/<name>`
+works in any. It adds an agent session to each round that passes, and
+`max_issue_cost_usd` doesn't count what that costs.
+
+`evals` can now test it: `./factory evals security`, on twelve cases.
+
+**Do:** nothing. To try it: `./factory add security-review`.
+
+## 2026-12-29 · review-replies: choose how much it does without you
+
+Five modes, set with `./factory mode review-replies <mode>` in a factory on
+2027.01. `ask`, the default, prepares and waits. `warn` sends the plain ones and
+leaves you the rest, with the reason. `auto` sends everything that passes,
+`report` only lists, and `strict` wants your yes at each step and a second model's
+review. It can now also ask a reviewer what they meant. A hook you added by hand
+does what it did until you set a mode.
+
+**Do:** nothing. To use modes: `./factory update review-replies`.
+
+## 2026-12-29 · Two hooks you can turn on with one command
+
+`review-replies` and `findings` each offer their hook, so you no longer copy it
+into `loop.json`: `./factory hooks on findings` shows what will run and asks
+first. It needs a factory on 2027.01. An older one works as before, and each
+guide still has the entry to add by hand.
+
+**Do:** nothing, if you added the hook by hand. To let the command look after it,
+take yours out of `loop.json` first.
+
+## 2026-12-29 · open-factory: your factory in the open format, and back
+
+A new extension, for the Open Factory Spec's format, 0.2.0.
+`./factory open-factory export <folder>` writes your factory out in it: workers,
+stages, skills and settings. `./factory open-factory import <folder>` brings in a
+factory written in it, or one from Warp Factories, on a branch of its own: the
+skills, and which agent and model build and review. Each writes a report of
+what another tool won't do the same way, or what didn't carry. Neither
+changes your checkout or pushes.
+
+**Do:** `./factory add open-factory`, if you want to move a factory in or out.
+
 ## 2026-12-28 · review-replies has the whole change reviewed
 
 In a change over 60,000 characters, the agent that checks it was given only the

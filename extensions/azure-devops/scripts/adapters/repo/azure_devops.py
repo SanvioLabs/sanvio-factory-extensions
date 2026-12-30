@@ -307,6 +307,7 @@ RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
 TOKEN_SECONDS = 50 * 60
 AZ_TIMEOUT = 60  # seconds az may take to answer before the sign-in fails
 CALL_TIMEOUT = 60  # seconds a call may take
+COMMENT_PAGES = 25  # pages of 200 comments one work item may have
 # The longest wait the client takes for the request limit, Retry-After or X-RateLimit-Delay. A longer one fails
 # the call instead: the loop's next poll tries again, rather than a worker sleeping for an hour.
 MAX_WAIT = 300
@@ -331,6 +332,8 @@ CALLS = {
     "work_items": _call("GET", "{project}/_apis/wit/workitems", "7.1"),
     "work_item": _call("GET", "{project}/_apis/wit/workitems/{id}", "7.1"),
     "update_work_item": _call("PATCH", "{project}/_apis/wit/workitems/{id}", "7.1", JSON_PATCH),
+    "comments": _call("GET", "{project}/_apis/wit/workItems/{id}/comments", "7.1-preview.4",
+                      query={"$top": "200", "order": "asc"}),
     "add_comment": _call("POST", "{project}/_apis/wit/workItems/{id}/comments", "7.1-preview.4",
                          query={"format": "markdown"}),
     "type_states": _call("GET", "{project}/_apis/wit/workitemtypes/{type}/states", "7.1"),
@@ -685,6 +688,33 @@ class Tracker(AzureSide, adapters_repo.Tracker):
     def ready(self):
         return [self.refused(raw, self.as_item(raw))
                 for raw in self.tagged("list the ready work items", self.cfg["ready_label"])]
+
+    def item(self, number):
+        """One work item with its comments and the link to its page, for a page or a person to read. Hidden text stays,
+        as an HTML comment, so whoever shows it can point it out."""
+        action = "read #{}".format(number)
+        raw = self.ask(action, "work_item", id=number)
+        if not isinstance(raw, dict) or raw.get("id") != number:
+            raise AdapterError(action, NAME, "the answer wasn't the work item")
+        said, more = [], None
+        for _ in range(COMMENT_PAGES):
+            page = self.ask(action, "comments", id=number, query={"continuationToken": more} if more else None) or {}
+            if not isinstance(page.get("comments"), list):
+                raise AdapterError(action, NAME, "its comments came back unreadable")
+            said += [c for c in page["comments"] if isinstance(c, dict) and not c.get("isDeleted")]
+            more = page.get("continuationToken")
+            if not more:
+                break
+        else:
+            raise AdapterError(action, NAME, "it has more comments than this reads")
+        where, refused = self.client.repo, {}
+        if hides_text((raw.get("fields") or {}).get("System.Description")):
+            refused = {"refused": "Its description holds text the work item's page doesn't show, so the loop won't take "
+                                  "it. Edit the description to take that out first."}
+        return dict(self.as_item(raw), **refused, url="{}/{}/{}/_workitems/edit/{}".format(
+            BASE, quote(where.organisation, safe=""), quote(where.project, safe=""), number), comments=[
+                {"author": (c.get("createdBy") or {}).get("displayName") or "", "at": c.get("createdDate") or "",
+                 "body": markdown_of(c.get("text"))} for c in said])
 
     def blocked(self):
         return [self.as_item(raw) for raw in self.tagged("list the blocked work items", self.cfg["blocked_label"])]
