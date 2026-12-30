@@ -24,6 +24,7 @@ factory turns on with a pull request and can take out the same way.
 | [`aws-well-architected-review`](extensions/aws-well-architected-review/) | Reviews a system on AWS against the Well-Architected Framework: reads the infrastructure code, asks what code can't show, and writes a report with a source for every answer and up to five draft tickets. Can add AWS's own automated review. [Its guide](extensions/aws-well-architected-review/docs/well-architected.md) has how |
 | [`security-review`](extensions/security-review/) | Reads each change the way an attacker would before its pull request opens, and sends what it finds back to be fixed. Also reviews a branch or a whole repo when you ask. [Its guide](extensions/security-review/docs/security-review.md) has how |
 | [`review-replies`](extensions/review-replies/) | Answers review comments on the loop's pull requests: makes the change, drafts each reply, checks both, and sends when you say so. [Its guide](extensions/review-replies/docs/review-replies.md) has how |
+| [`decisions`](extensions/decisions/) | Checks your agent's recommendations: against a private record of your past choices, and against one or more other models you choose, each giving its own pick. All of it is off until you turn it on. [Its guide](extensions/decisions/docs/decisions.md) has how |
 
 The skeleton's other extension, workflows, lives in
 [Sanvio Factory](https://github.com/SanvioLabs/sanvio-factory), beside the files it installs.

@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'nonce-__NONCE__'; base-uri 'none'; form-action 'none'">
+<title>Your decisions</title>
+<!-- Every word from the record goes in as text, never as HTML. The page asks for nothing and sends nothing. -->
+<style nonce="__NONCE__">
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#0e1116);--ink:light-dark(#14171c,#f1f3f6);--soft:light-dark(#59616d,#a6afbb);
+--card:light-dark(#fff,#191e26);--line:light-dark(#ccd2da,#343c48);--lane:light-dark(#f2f4f7,#141820);
+--run:light-dark(#0a5cff,#5b93ff)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+header,main,footer{padding-inline:max(2.5vw,16px);max-width:1200px;margin-inline:auto}
+header{padding-block:20px 8px}
+h1{font-size:32px;line-height:1.05;margin:0 0 6px;letter-spacing:-.02em}
+h2{font-size:20px;margin:28px 0 4px}
+p{margin:0}
+.soft,small{color:var(--soft);font-size:14px}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 0}
+dl div{background:var(--lane);border-radius:12px;padding:12px 14px}
+dt{color:var(--soft);font-size:14px}
+dd{margin:0;font-size:26px;font-weight:650;line-height:1.2}
+dd small{display:block;font-weight:400;line-height:1.35}
+#checks{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:16px}
+#checks li{display:grid;grid-template-columns:minmax(110px,170px) minmax(0,1fr);gap:2px 16px;align-items:center}
+#checks b{overflow-wrap:anywhere}
+.bar{position:relative;height:14px;background:var(--lane);border-radius:4px}
+.fill{height:100%;background:var(--run);border-radius:0 4px 4px 0}
+.mark{position:absolute;top:-5px;bottom:-5px;width:3px;margin-left:-1.5px;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}
+#checks p{grid-column:2;font-size:15px}
+.key{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:6px}
+.key span{display:inline-flex;gap:8px;align-items:center}
+.key i{width:18px;height:10px;background:var(--run);border-radius:0 3px 3px 0}
+.key i.line{width:3px;height:16px;background:var(--ink);border-radius:0}
+#filter{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:12px 0}
+input,select,button{font:inherit;color:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:8px 12px;max-width:100%}
+button{cursor:pointer;font-weight:600;min-width:96px}
+button:hover{border-color:var(--ink)}
+button[aria-disabled=true]{opacity:.5;cursor:default;border-color:var(--line)}
+#pages{position:sticky;bottom:0;display:flex;gap:16px;justify-content:center;align-items:center;padding:10px 0;background:var(--bg)}
+#list{scroll-margin-top:12px}
+#dots{margin-bottom:8px}
+#find{flex:1 1 220px}
+#dates{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+#count{flex:1 1 150px}
+:focus-visible{outline:3px solid var(--run);outline-offset:2px}
+#charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px 32px;margin:16px 0 20px}
+figure{margin:0}
+figcaption{font-weight:650}
+.plot{display:flex;align-items:stretch;gap:2px;height:150px;margin-top:4px;border-bottom:1px solid var(--soft);border-radius:4px 4px 0 0}
+.col{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center}
+.col i{display:block;width:100%;max-width:72px;background:var(--run);border-radius:4px 4px 0 0}
+.col b{white-space:nowrap;font-size:13px;font-weight:600;line-height:20px}
+.plot.on .col:not(.at) i{opacity:.4}
+.names{display:flex;gap:2px;color:var(--soft);font-size:13px;line-height:1.25;margin-top:4px;min-height:34px}
+.names span{flex:1;text-align:center;overflow-wrap:anywhere}
+.names.few span{white-space:nowrap;overflow:visible}
+.says{color:var(--soft);font-size:14px;margin-top:4px;min-height:41px}
+#list{list-style:none;margin:0;padding:0}
+#list li{border-top:1px solid var(--line)}
+#list li:last-child{border-bottom:1px solid var(--line)}
+summary{display:grid;grid-template-columns:minmax(0,1fr) 230px 24px;gap:2px 20px;padding:12px 4px;cursor:pointer;list-style:none;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary:hover{background:var(--lane)}
+summary>span{overflow-wrap:anywhere}
+summary b{display:block;line-height:1.3}
+summary::after{content:"+";color:var(--soft);font-size:20px;line-height:1;text-align:center}
+details[open] summary::after{content:"\2212"}
+.pips{display:inline-flex;gap:4px;vertical-align:middle;margin-right:8px}
+.pips i{width:11px;height:11px;border-radius:50%;border:2px solid var(--soft)}
+.pips i.yes{background:var(--run);border-color:var(--run)}
+.more{padding:0 4px 16px}
+.more ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.more li{border:1px solid var(--line)!important;border-radius:8px;padding:8px 12px;overflow-wrap:anywhere}
+.more li.you{border:2px solid var(--run)!important;padding:7px 11px}
+.more p{margin-top:10px;overflow-wrap:anywhere}
+.tag{color:var(--soft);font-size:14px}
+code{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace}
+.none{color:var(--soft);padding:16px 4px}
+footer{color:var(--soft);font-size:14px;padding-block:18px 32px}
+@media(max-width:640px){summary{grid-template-columns:minmax(0,1fr) 24px}summary .fit{grid-row:2}summary::after{grid-row:1;grid-column:2}
+#checks li{grid-template-columns:minmax(0,1fr)}#checks p{grid-column:1}}
+</style>
+</head>
+<body>
+<header>
+<h1>Your decisions</h1>
+<p class="soft" id="state"></p>
+<dl id="totals"></dl>
+</header>
+<main>
+<section aria-labelledby="h-checks">
+<h2 id="h-checks">Which second opinions match what you decide?</h2>
+<p class="soft">Your agent recommends an answer, and each of these gives a second opinion. The bar is how often it matched what you decided. If the bar passes the line, it did better than your agent.</p>
+<p class="key soft" id="key" aria-hidden="true"><span><i></i>The second opinion matched</span><span><i class="line"></i>Your agent matched, on the same questions</span></p>
+<ul id="checks"></ul>
+</section>
+<section aria-labelledby="h-list">
+<h2 id="h-list">All decisions</h2>
+<div id="filter">
+<input id="find" type="search" placeholder="Search questions and answers" aria-label="Search questions and answers">
+<select id="project" aria-label="Project"><option value="">All projects</option></select>
+<select id="kind" aria-label="Which decisions">
+<option value="">All decisions</option>
+<option value="against">I chose differently from my agent</option>
+<option value="said">I typed my own answer</option>
+<option value="models">Other models gave an opinion</option>
+<option value="agent">I answered in chat</option>
+</select>
+<div id="dates">
+<label>From <input id="from" type="date"></label>
+<label>To <input id="to" type="date"></label>
+<button id="clear" type="button">Clear</button>
+<span class="soft" id="count" role="status"></span>
+</div>
+</div>
+<div id="charts" hidden>
+<figure id="when"><figcaption>Decisions over time</figcaption></figure>
+<figure id="alike"><figcaption>Did you decide the same way before?</figcaption></figure>
+</div>
+<p class="soft" id="dots">Each dot is a similar earlier decision in the same project, up to 5, whose answer can be compared. A filled dot means you decided the same way that time.</p>
+<ul id="list"></ul>
+<p class="none" id="none" hidden>No decisions match.</p>
+<nav id="pages" aria-label="Pages" hidden>
+<button id="newer" type="button">Newer</button>
+<label>Page <select id="page"></select> <span id="of"></span></label>
+<button id="older" type="button">Older</button>
+</nav>
+</section>
+</main>
+<footer id="foot"></footer>
+<script type="application/json" id="data" nonce="__NONCE__">__DATA__</script>
+<script nonce="__NONCE__" id="sums">
+"use strict";
+// What the page works out, apart from the page itself, so the tests can run it.
+const many = (count, one, more) => count.toLocaleString() + " " + (count === 1 ? one : more || one + "s");
+const percent = (part, whole) => Math.round(100 * part / whole);
+const size = bytes => bytes < 1024 ? many(bytes, "byte") : bytes < 1048576 ? Math.round(bytes / 1024) + " KB"
+  : (bytes / 1048576).toFixed(1) + " MB";
+const list = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+
+// Typed words may agree with the recommendation or not, so they aren't counted as either.
+const judged = one => one.recommended !== null && one.chosen.length > 0;
+const against = one => judged(one) && !one.chosen.includes(one.recommended);
+const DAY = 86400000;
+const at = day => Date.parse(day + "T00:00:00Z");
+const start = (time, unit) => {
+  const day = new Date(time);
+  if (unit === "week") return time - (day.getUTCDay() + 6) % 7 * DAY;
+  return unit === "month" ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1) : time;
+};
+const next = (time, unit) => unit === "month"
+  ? Date.UTC(new Date(time).getUTCFullYear(), new Date(time).getUTCMonth() + 1, 1) : time + (unit === "week" ? 7 : 1) * DAY;
+// The bars for the dates asked for, in days, weeks or months by how long that is. The other filters leave them be.
+const periods = (first, latest, from, to) => {
+  let begin = from > first ? from : first, end = to && to < latest ? to : latest;
+  if (begin > end) [begin, end] = [first, latest];
+  const span = (at(end) - at(begin)) / DAY, unit = span < 31 ? "day" : span < 182 ? "week" : "month", starts = [];
+  for (let time = start(at(begin), unit); time <= at(end); time = next(time, unit)) starts.push(time);
+  return {unit, starts};
+};
+const KINDS = [["Nothing to compare", one => !one.near], ["Never", one => one.near > 0 && !one.same],
+  ["Less than half the time", one => one.same > 0 && one.same * 2 < one.near],
+  ["Half the time or more", one => one.same > 0 && one.same * 2 >= one.near && one.same < one.near],
+  ["Every time", one => one.near > 0 && one.same === one.near]];
+const fits = (one, asked) => (!asked.project || one.project === asked.project)
+  && (!asked.from || one.day >= asked.from) && (!asked.to || one.day <= asked.to)
+  && (!asked.word || [one.question, one.said || "", ...one.options].join("\n").toLowerCase().includes(asked.word))
+  && (!asked.kind || (asked.kind === "against" ? against(one) : asked.kind === "said" ? one.said !== null
+    : asked.kind === "models" ? Object.keys(one.models).length > 0 : one.by === "agent"));
+</script>
+<script nonce="__NONCE__">
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const el = (tag, cls, ...kids) => {
+  const made = document.createElement(tag);
+  if (cls) made.className = cls;
+  made.append(...kids.filter(kid => kid !== null && kid !== undefined));
+  return made;
+};
+
+$("state").textContent = (data.on ? "New decisions are being saved. " : "Saving is off, so new decisions aren't added. ")
+  + "This page was made on " + new Date(data.made.replace(" ", "T")).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) + ".";
+const total = (name, value, note) => $("totals").append(
+  el("div", "", el("dt", "", name), el("dd", "", value, note ? el("small", "", note) : null)));
+const all = data.choices;
+const advised = all.filter(judged);
+const dated = day => new Date(day + "T00:00:00Z").toLocaleDateString(undefined, {timeZone: "UTC", dateStyle: "medium"});
+total("Decisions saved", all.length.toLocaleString(), all.length ? "since " + dated(all[all.length - 1].day) : "");
+total("Storage used", size(data.bytes), "decisions are deleted after " + many(data.keep_days, "day"));
+total("Projects", new Set(all.map(one => one.project)).size.toLocaleString());
+if (advised.length) total("You chose differently", advised.filter(against).length.toLocaleString(),
+  "of " + many(advised.length, "recommendation") + ", not counting answers you typed");
+total("Models giving opinions", data.asked.length ? list(data.asked) : "None");
+
+let shown = false;
+for (const check of data.checks) {
+  const row = el("li", "", el("b", "", check.name === "Past choices" ? "Your past decisions" : check.name));
+  if (check.compared < data.enough) {
+    row.append(el("p", "soft", "Too early to tell. It needs " + data.enough + " decisions to compare, and has " + check.compared + "."));
+  } else {
+    shown = true;
+    const right = percent(check.right, check.compared), advice = percent(check.advice, check.compared);
+    const fill = el("div", "fill"), mark = el("div", "mark"), bar = el("div", "bar", fill, mark);
+    fill.style.width = right + "%";
+    mark.style.left = advice + "%";
+    bar.setAttribute("aria-hidden", "true");
+    row.append(bar, el("p", "", "Matched your decision ", el("b", "", right + "%"), " of the time (" + check.right + " of " + check.compared
+      + "). Your agent matched " + advice + "% (" + check.advice + " of " + check.compared + "). " + (check.differed
+      ? "When the two disagreed (" + many(check.differed, "time") + "), you chose this one's answer " + many(check.caught, "time") + "."
+      : "The two never disagreed.")));
+  }
+  $("checks").append(row);
+}
+$("key").hidden = !shown;
+
+const option = (one, text) => {
+  const tags = [];
+  if (one.chosen.includes(text)) tags.push("your answer");
+  if (one.recommended === text) tags.push("recommended by your agent");
+  const by = Object.keys(one.models).filter(name => one.models[name] === text);
+  if (by.length) tags.push("picked by " + list(by));
+  return el("li", one.chosen.includes(text) ? "you" : "", text, tags.length ? el("span", "tag", "  " + tags.join(", ")) : null);
+};
+const row = one => {
+  const said = one.chosen.concat(one.said ? ["\u201c" + one.said + "\u201d"] : []);
+  const pips = el("span", "pips");
+  for (let i = 0; i < one.near; i++) pips.append(el("i", i < one.same ? "yes" : ""));
+  pips.setAttribute("aria-hidden", "true");
+  const fit = one.near ? el("span", "fit", pips, el("small", "", one.same + " of " + one.near + " were the same"))
+    : el("span", "fit", el("small", "", "Nothing to compare"));
+  const top = el("summary", "", el("span", "", el("b", "", one.question),
+    el("small", "", dated(one.day) + ", " + one.project + ". Your answer: "), said.join(", "),
+    against(one) ? el("small", "", " (your agent recommended something else)") : null), fit);
+  const more = el("div", "more");
+  const made = el("details", "", top, more);
+  made.addEventListener("toggle", () => {
+    if (!made.open || more.childNodes.length) return;
+    more.append(el("ul", "", ...one.options.map(text => option(one, text))));
+    if (one.said) more.append(el("p", "", "What you typed: \u201c" + one.said + "\u201d"));
+    if (one.by === "agent") more.append(el("p", "soft", "You answered this in chat, and your agent saved it."));
+    more.append(el("p", "soft", "To delete this decision, run ", el("code", "", "./factory decisions delete " + one.id)));
+  });
+  return el("li", "", made);
+};
+
+for (const name of [...new Set(all.map(one => one.project))].sort()) $("project").append(new Option(name, name));
+// How many choices fall in each of some groups. Point at a bar, or use the arrow keys, for its numbers.
+const histogram = (id, groups, hint) => {
+  const figure = $(id), top = Math.max(1, ...groups.map(one => one.count)), few = groups.length > 13;
+  const tallest = groups.findIndex(one => one.count === top);  // with many bars, only this one has room for its number
+  const says = el("p", "says", hint), plot = el("div", "plot"), names = el("div", few ? "names few" : "names");
+  const skip = Math.ceil(groups.length / 6);
+  let at = -1;
+  const point = to => {
+    at = to;
+    plot.classList.toggle("on", at >= 0);
+    [...plot.children].forEach((col, place) => col.classList.toggle("at", place === at));
+    says.textContent = at < 0 ? hint : groups[at].says;
+  };
+  groups.forEach((one, place) => {
+    const bar = el("i"), numbered = !few || place === tallest;
+    const col = el("div", "col", numbered ? el("b", "", one.count.toLocaleString()) : null, bar);
+    bar.style.height = one.count ? Math.max(3, 126 * one.count / top) + "px" : "0";
+    col.addEventListener("pointerenter", () => point(place));
+    plot.append(col);
+    names.append(el("span", "", few && place % skip ? "" : one.name));
+  });
+  plot.addEventListener("pointerleave", () => point(-1));
+  plot.addEventListener("blur", () => point(-1));
+  plot.addEventListener("keydown", event => {
+    const step = {ArrowLeft: -1, ArrowRight: 1}[event.key];
+    if (!step) return;
+    event.preventDefault();
+    point(at < 0 ? (step > 0 ? 0 : groups.length - 1) : Math.min(groups.length - 1, Math.max(0, at + step)));
+  });
+  plot.tabIndex = 0;
+  plot.setAttribute("role", "img");
+  plot.setAttribute("aria-label", figure.querySelector("figcaption").textContent + ". " + groups.map(one => one.says).join(" "));
+  names.setAttribute("aria-hidden", "true");
+  says.setAttribute("aria-live", "polite");
+  figure.replaceChildren(figure.querySelector("figcaption"), plot, names, says);
+};
+const named = (time, how) => new Date(time).toLocaleDateString(undefined, {timeZone: "UTC", ...how});
+const days = all.map(one => one.day).sort();
+const first = days[0], latest = days[days.length - 1];
+const saying = (name, ones) => name + ": " + many(ones.length, "decision") + (ones.some(judged)
+  ? ". You chose differently from your agent in " + ones.filter(against).length.toLocaleString() + "." : ".");
+const dates = () => [$("from").value, $("to").value];
+const charts = found => {
+  $("charts").hidden = !all.length;
+  if (!all.length) return;
+  const {unit, starts} = periods(first, latest, ...dates()), groups = new Map(starts.map(time => [time, []]));
+  for (const one of found) groups.get(start(at(one.day), unit)).push(one);
+  histogram("when", [...groups].map(([time, ones]) => ({count: ones.length,
+    name: named(time, unit === "month" ? {month: "short"} : {month: "short", day: "numeric"}),
+    says: saying((unit === "week" ? "Week of " : "") + named(time, unit === "month" ? {month: "long", year: "numeric"}
+      : {month: "long", day: "numeric", year: "numeric"}), ones)})), "Each bar is one " + unit + ".");
+  histogram("alike", KINDS.map(([name, is]) => {
+    const ones = found.filter(is);
+    return {name, count: ones.length, says: saying(name, ones)};
+  }), "Looks at similar earlier questions. Most answers you typed can't be compared.");
+};
+
+const EACH = 25;
+let page = 0, last = 0, drawn = "";
+const draw = () => {
+  const [from, to] = dates(), reversed = from && to && from > to;
+  const asked = {word: $("find").value.trim().toLowerCase(), project: $("project").value, kind: $("kind").value, from, to};
+  const found = all.filter(one => fits(one, asked));
+  last = Math.max(0, Math.ceil(found.length / EACH) - 1);
+  page = Math.min(page, last);
+  const before = page * EACH, shown = found.slice(before, before + EACH);
+  $("list").replaceChildren(...shown.map(row));
+  $("count").textContent = last ? (before + 1).toLocaleString() + " to " + (before + shown.length).toLocaleString() + " of "
+    + found.length.toLocaleString() : many(found.length, "decision");
+  $("pages").hidden = !last;
+  if ($("page").length !== last + 1) $("page").replaceChildren(...Array.from({length: last + 1}, (_, at) => new Option(at + 1, at)));
+  $("page").value = page;
+  $("of").textContent = "of " + (last + 1).toLocaleString();
+  // Not disabled, which would drop the keyboard's place on the first and last page.
+  $("newer").setAttribute("aria-disabled", page === 0);
+  $("older").setAttribute("aria-disabled", page === last);
+  if (JSON.stringify(asked) !== drawn) charts(found);
+  drawn = JSON.stringify(asked);
+  $("dots").hidden = !found.length;
+  $("none").hidden = found.length > 0;
+  $("none").textContent = reversed ? "The From date is after the To date." : all.length ? "No decisions match." : "No decisions saved yet.";
+};
+const turn = to => {
+  if (to < 0 || to > last || to === page) return;
+  page = to;
+  draw();
+  $("list").scrollIntoView();
+};
+$("filter").addEventListener("input", () => { page = 0; draw(); });
+$("clear").addEventListener("click", () => {
+  for (const name of ["find", "project", "kind", "from", "to"]) $(name).value = "";
+  page = 0;
+  draw();
+});
+if (all.length) for (const name of ["from", "to"]) [$(name).min, $(name).max] = [first, latest];
+$("newer").addEventListener("click", () => turn(page - 1));
+$("older").addEventListener("click", () => turn(page + 1));
+$("page").addEventListener("change", () => turn(Number($("page").value)));
+$("foot").textContent = "This page is private and stays on this computer. For newer decisions, run ./factory decisions page again."
+  + (data.unread ? " " + many(data.unread, "saved line") + " couldn't be read by this version." : "");
+draw();
+</script>
+</body>
+</html>
