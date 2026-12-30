@@ -12,8 +12,9 @@ You pipe the Jira API token to it as it starts. It refuses one in its environmen
 where other programs running as you could read it.
 
 It needs a factory on 2027.01 or later, and refuses to run on an older one, whose
-pull requests would close GitHub's own issue of the same number. It hasn't been
-tried on a live Jira site yet: `docs/jira.md` says what to watch on your first ticket.
+pull requests would close GitHub's own issue of the same number. It has worked one
+small ticket on a live Jira site. Epics haven't been tried on one: `docs/jira.md`
+says what to watch.
 
 One Jira project can hold the tickets for several repos: with the `projects`
 extension, give each repo a `ready_label` of its own. `projects` now refuses to run

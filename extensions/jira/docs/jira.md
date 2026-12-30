@@ -155,8 +155,10 @@ to `loop.json`. Pass the email with `-e JIRA_EMAIL`, and pipe the token to
 
 ## Not yet confirmed on a live site
 
-This was written from Atlassian's published API and tested against a stand-in.
-Try it on one small ticket first, and watch these:
+On 2026-12-30 it worked one small ticket on a live Jira Cloud site: it signed in
+through a pipe, took the ticket, opened the pull request, removed the label and
+commented once. Everything else has only been tested against a stand-in. Try one
+small ticket first, and watch these:
 
 - **Backlog order.** Children are sorted by Jira's Rank field.
 - **Finished tickets.** The Done category's key is taken to be `done`.
