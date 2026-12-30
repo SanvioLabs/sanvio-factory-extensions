@@ -7,7 +7,7 @@
 
 It reads .loop/status.json, and each project's own when the projects extension is on. While the page is open it also
 asks the tracker what's ready and what's blocked, and the code host whether the pull requests it shows were merged,
-once a minute at most.
+once a minute at most. Its Trends view reads the history that record keeps.
 
 It can do four things, each only after a yes to a message that says what will happen: put an issue on the loop, try a
 blocked one again, start a loop and stop one. Both of the first show the issue's whole text, and label nothing when it
@@ -32,6 +32,7 @@ import re
 import secrets
 import shutil
 import stat
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -40,7 +41,7 @@ import time
 import unicodedata
 import webbrowser
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -66,6 +67,8 @@ HISTORY = "history.jsonl"  # in the factory's own .loop, for its loop and every 
 HISTORY_VERSION = 1  # on each line, so a later reader knows what it holds
 RECORDED = ("post:issue", "post:pr")
 KEEP_DAYS = 90
+TRENDS_DAYS = (14, 30, 90)  # how far back Trends can look
+ENOUGH = 5  # the fewest pull requests a middle value is given for
 LINE_MOST = 4000  # characters in one line of it. record's are under 1000, and a huge one can take minutes to read
 LOCK_SECONDS = 5  # how long record waits for another loop's
 # Characters that show as nothing, or turn the text around them, so an agent can read what a person can't see. A tab, a
@@ -89,10 +92,11 @@ def amount(value):
 
 
 def moment(text, shift=0.0):
-    """A time the loop wrote, in seconds since the epoch, or None. One before 1970 or after 2096 is None too: nothing
-    writes it, and a calendar can't hold them all."""
+    """A time the loop or a code host wrote, in seconds since the epoch, or None. One before 1970 or after 2096 is None
+    too: nothing writes it, and a calendar can't hold them all."""
     try:
-        at = datetime.fromisoformat(text).timestamp() + shift
+        # A code host ends its times in Z, some after parts of a second, and Python before 3.11 reads neither.
+        at = datetime.fromisoformat(re.sub(r"(\.\d+)?Z\Z", "+00:00", text)).timestamp() + shift
         return at if 0 <= at < 4e9 else None
     except (TypeError, ValueError, OverflowError, OSError):
         return None
@@ -458,6 +462,101 @@ def record_main(stdin, folder):
         print("monitor: nothing was recorded ({}: {})".format(type(err).__name__, err), file=sys.stderr)
         return 1
     return 0
+
+
+# -- what the history says -------------------------------------------------
+
+def read_history(folder):
+    """(the lines it can read, each with its time in seconds as "when", how many it can't, whether there's a file it
+    couldn't open)."""
+    path = folder / HISTORY
+    text, _ = read_plain(folder, folder, HISTORY)
+    if text is None:
+        return [], 0, path.is_symlink() or path.exists()
+    found, unread = [], 0
+    for line in text.splitlines():
+        one, when = dated(line)
+        if one and type(one.get("v")) is int and one["v"] == HISTORY_VERSION and one.get("at") in RECORDED:
+            found.append(dict(one, when=when))
+        else:
+            unread += 1
+    return found, unread, False
+
+
+def middle(values):
+    return round(statistics.median(values), 1) if len(values) >= ENOUGH else None
+
+
+def figures(lines, days, now):
+    """What Trends shows of the last `days` days, as numbers, for the page and for anything else that draws them. A
+    figure there isn't enough for is None, and each comes with how many issues it rests on.
+
+    An issue's end gives its cost, its rounds and its time. Its pull request's close repeats those, so it gives only
+    how and when that closed. An issue tried again ends once each time."""
+    def day(at):
+        return datetime.fromtimestamp(at).date()
+
+    def its_pr(line):
+        return json.dumps([line.get(key) for key in ("repo", "issue", "pr")])
+    if not lines:
+        return {"starts": None, "days": days}
+    starts, today = day(min(line["when"] for line in lines)), day(now)
+    first = max(starts, today - timedelta(days=days - 1))
+    each = [{"day": (first + timedelta(days=n)).isoformat(), "merged": 0, "blocked": 0, "cost": 0.0, "ended": 0, "uncosted": 0}
+            for n in range((today - first).days + 1)]
+    by_day = {one["day"]: one for one in each}
+    ends = [line for line in lines if line["at"] == "post:issue"]
+    opened, closes = {}, {}
+    for line in ends:
+        if line.get("outcome") == "pr":
+            opened.setdefault(its_pr(line), []).append(line)
+    for line in lines:
+        if line["at"] == "post:pr" and line.get("outcome") in ("merged", "closed"):
+            # The later line, for one closed, then opened again and merged.
+            closes[its_pr(line)] = line
+    judged = passed = closed = paid = 0
+    for line in ends:
+        on = by_day.get(day(line["when"]).isoformat())
+        if on is None:
+            continue
+        cost = amount(line.get("cost_usd"))
+        on["ended"] += 1
+        on["cost"] += cost or 0
+        on["uncosted"] += cost is None
+        on["blocked"] += line.get("outcome") == "blocked"
+        if line.get("outcome") in ("pr", "blocked"):
+            judged += 1
+            passed += line.get("rounds") == 1 and line.get("tests") == "passed" and line.get("review") == "PASS"
+    worked, waited = [], []
+    for line in closes.values():
+        at = moment(line.get("pr_closed_at"))
+        shut = line["when"] if at is None else at
+        on = by_day.get(day(shut).isoformat())
+        if on is None:
+            continue
+        on["merged"] += line["outcome"] == "merged"
+        closed += line["outcome"] == "closed"
+        # The run that opened it: the last to end before it closed, or, when it was merged before the loop had noted
+        # the end, the first after. Without one, what it cost and how long it waited aren't known.
+        runs = opened.get(its_pr(line), [])
+        run = ([one for one in runs if one["when"] <= shut] or runs[:1] or [None])[-1]
+        if run is None:
+            continue
+        paid += line["outcome"] == "merged" and day(run["when"]).isoformat() in by_day
+        minutes = amount(run.get("minutes"))
+        if minutes is not None and at is not None:
+            worked.append(minutes)
+            waited.append(max(0, at - run["when"]) / 60)
+    for one in each:
+        one["cost"] = round(one["cost"], 2)
+    merged, blocked, ended, uncosted = (sum(one[key] for one in each) for key in ("merged", "blocked", "ended", "uncosted"))
+    cost = round(sum(one["cost"] for one in each), 2) if ended > uncosted else None
+    return {"starts": starts.isoformat(), "days": days, "each": each,
+            "finished": {"merged": merged, "blocked": blocked, "closed": closed},
+            "spent": {"cost": cost, "ended": ended, "uncosted": uncosted, "merges": paid,  # those whose run is in the cost
+                      "each_merge": round(cost / paid, 2) if paid and cost is not None else None},
+            "first_round": {"passed": passed, "of": judged},
+            "usual_minutes": {"worked": middle(worked), "waited": middle(waited), "of": len(worked), "needs": ENOUGH}}
 
 
 # -- one loop --------------------------------------------------------------
@@ -932,6 +1031,11 @@ class Monitor:
             cards += found
         return {"repos": repos, "cards": cards}
 
+    def trends(self, days):
+        """The figures for every loop here, since they share one history."""
+        lines, unread, shut = read_history(self.root / ".loop")
+        return dict(figures(lines, days, time.time()), unread=unread, shut=shut)
+
     def ask(self, key, action, number):
         """The message a person reads before a yes, with the code that yes needs. None for what isn't on offer."""
         repo = self.repo(key)
@@ -1003,7 +1107,7 @@ class Handler(BaseHTTPRequestHandler):
             policy = ("default-src 'none'; script-src 'nonce-{0}'; style-src 'nonce-{0}'; connect-src 'self'; "
                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'").format(nonce)
             return self.reply(200, page, "text/html", [("Content-Security-Policy", policy)])
-        if url.path not in ("/api/state", "/api/files", "/api/issue"):
+        if url.path not in ("/api/state", "/api/trends", "/api/files", "/api/issue"):
             return self.reply(404, {"error": "not found"})
         if not self.allowed():
             return None
@@ -1011,6 +1115,11 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/state":
                 return self.reply(200, self.server.monitor.state())
             asked = parse_qs(url.query)
+            if url.path == "/api/trends":
+                days = asked.get("days", [""])[0]
+                if days not in map(str, TRENDS_DAYS):
+                    return self.reply(400, {"error": "Trends covers {} days.".format(" or ".join(map(str, TRENDS_DAYS)))})
+                return self.reply(200, self.server.monitor.trends(int(days)))
             repo, number = self.server.monitor.repo(asked.get("repo", [""])[0]), asked.get("number", [""])[0]
             if repo is None or not re.match(r"^[1-9][0-9]{0,9}\Z", number):
                 return self.reply(400, {"error": "Name a repo on the page and an issue's number."})

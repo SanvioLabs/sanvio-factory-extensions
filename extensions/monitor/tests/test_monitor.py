@@ -20,7 +20,7 @@ import threading
 import time
 import types
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -1154,6 +1154,167 @@ class History(unittest.TestCase):
         self.assertEqual(sorted(found), [n for first in (10, 20, 30, 40, 50) for n in range(first, first + 6, 2)])
 
 
+def at(day, hour=12, minute=0):
+    """A moment on that day of a made-up December, in this machine's zone."""
+    return datetime(2026, 12, day, hour, minute).astimezone().isoformat(timespec="seconds")
+
+
+def ended(day, issue, outcome="pr", **more):
+    return dict({"v": 1, "at": "post:issue", "time": at(day), "repo": "o/r", "issue": issue, "outcome": outcome, "rounds": 1,
+                 "tests": "passed", "review": "PASS", "cost_usd": 2.0, "minutes": 20.0, "pr_closed_at": None,
+                 "pr": "https://github.com/o/r/pull/{}".format(issue + 100) if outcome == "pr" else None}, **more)
+
+
+def closed(day, issue, outcome="merged", hour=15, seen=None, **more):
+    """A pull request that closed on that day, and that the loop saw on `seen`, as a code host and the loop say it."""
+    when = datetime(2026, 12, day, hour).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return dict(ended(seen or day, issue, "pr", **more), at="post:pr", outcome=outcome, pr_closed_at=when,
+                time=at(seen or day, 23))
+
+
+@needs_core
+class Trends(unittest.TestCase):
+    """REQ-011, AC-007: a made-up history gives known totals."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name).resolve()
+
+    def read(self, *lines, days=14, now=27):
+        """The figures, by way of the file, as on December 27."""
+        text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+        (self.dir / "history.jsonl").write_text(text, encoding="utf-8")
+        found, self.unread, self.shut = monitor.read_history(self.dir)
+        return monitor.figures(found, days, datetime(2026, 12, now, 20).timestamp())
+
+    def on(self, found, day):
+        return next(one for one in found["each"] if one["day"] == "2026-12-{:02}".format(day))
+
+    def test_trends_of_a_made_up_history(self):
+        found = self.read(
+            ended(20, 1), closed(20, 1),                                    # merged 3 hours after it was ready
+            ended(21, 2, rounds=2, cost_usd=5.5, minutes=60), closed(22, 2),  # the day after, in two rounds: 27 hours
+            ended(21, 3, "blocked", rounds=3, review="FIX", cost_usd=4),    # blocked, tried again, then merged
+            ended(22, 3, minutes=30), closed(22, 3),
+            ended(23, 4, tests="skipped"), closed(23, 4, "closed"),         # closed without merging, and never tested
+            ended(23, 5, minutes=10), closed(23, 5, hour=13),
+            ended(24, 6, "skipped", cost_usd=None, rounds=0, tests=None, review=None),
+            ended(25, 7, cost_usd=None))                                    # still waiting for a person
+        self.assertEqual((found["starts"], found["days"]), ("2026-12-20", 14))
+        self.assertEqual([one["day"][-2:] for one in found["each"]], ["20", "21", "22", "23", "24", "25", "26", "27"])
+        self.assertEqual(found["finished"], {"merged": 4, "blocked": 1, "closed": 1})
+        self.assertEqual(found["spent"], {"cost": 17.5, "ended": 8, "uncosted": 2, "merges": 4, "each_merge": 4.38})
+        self.assertEqual(found["first_round"], {"passed": 4, "of": 7})
+        self.assertEqual(found["usual_minutes"], {"worked": 20.0, "waited": 180.0, "of": 5, "needs": 5})
+        self.assertEqual(self.on(found, 21), {"day": "2026-12-21", "merged": 0, "blocked": 1, "cost": 9.5, "ended": 2, "uncosted": 0})
+        self.assertEqual(self.on(found, 22), {"day": "2026-12-22", "merged": 2, "blocked": 0, "cost": 2.0, "ended": 1, "uncosted": 0})
+        self.assertEqual(self.on(found, 24)["uncosted"], 1)
+
+    def test_trends_of_an_empty_history(self):
+        self.assertEqual(self.read(), {"starts": None, "days": 14})
+        (self.dir / "history.jsonl").unlink()
+        self.assertEqual(monitor.read_history(self.dir), ([], 0, False))
+
+    def test_trends_gives_no_middle_value_for_four(self):
+        lines = [line for n in range(1, 5) for line in (ended(20, n), closed(20, n))]
+        self.assertEqual(self.read(*lines)["usual_minutes"], {"worked": None, "waited": None, "of": 4, "needs": 5})
+        self.assertEqual(self.read(*lines, ended(20, 5), closed(20, 5))["usual_minutes"]["of"], 5)
+
+    def test_trends_with_no_cost_reported(self):
+        found = self.read(ended(20, 1, cost_usd=None), closed(20, 1, cost_usd=None))
+        self.assertEqual(found["spent"], {"cost": None, "ended": 1, "uncosted": 1, "merges": 1, "each_merge": None})
+        found = self.read(ended(20, 1, cost_usd=0), closed(20, 1))  # a free model isn't one that didn't say
+        self.assertEqual(found["spent"], {"cost": 0, "ended": 1, "uncosted": 0, "merges": 1, "each_merge": 0})
+        self.assertIsNone(self.read(ended(20, 1, "blocked"))["spent"]["each_merge"])
+
+    def test_trends_waits_are_counted_only_from_the_run_that_opened_the_pull_request(self):
+        wait = lambda *lines: self.read(*lines)["usual_minutes"]
+        with mock.patch.object(monitor, "ENOUGH", 1):
+            twice = wait(ended(20, 1, time=at(20, 9), minutes=5), ended(20, 1), closed(20, 1))
+            self.assertEqual((twice["worked"], twice["waited"], twice["of"]), (20.0, 180.0, 1))
+            self.assertEqual(wait(ended(20, 1), closed(20, 1), ended(21, 1))["waited"], 180.0)
+            for other in (dict(repo="o/other"), dict(pr=PR), dict(minutes=None),
+                          dict(outcome="blocked", pr="https://github.com/o/r/pull/101")):
+                with self.subTest(other=other):
+                    self.assertEqual(wait(ended(20, 1, **other), closed(20, 1))["of"], 0)
+            self.assertEqual(wait(ended(20, 1), dict(closed(20, 1), pr_closed_at=None))["of"], 0)
+            self.assertEqual(wait(ended(20, 1), closed(20, 1, "open"))["of"], 0)
+            self.assertEqual(wait(closed(20, 1))["of"], 0)  # opened before the history starts
+
+    def test_trends_spend_for_a_merge_counts_only_merges_whose_run_is_in_it(self):
+        backlog = [closed(21, n) for n in range(10, 15)]  # open already when the history started
+        found = self.read(*backlog, ended(20, 1, cost_usd=5), closed(21, 1))
+        self.assertEqual((found["finished"]["merged"], found["spent"]["merges"], found["spent"]["each_merge"]), (6, 1, 5.0))
+        self.assertIsNone(self.read(*backlog, ended(20, 1, "blocked", cost_usd=5))["spent"]["each_merge"])
+        found = self.read(ended(1, 2, cost_usd=9), closed(21, 2), ended(20, 1, cost_usd=5), closed(21, 1))  # ran long before
+        self.assertEqual((found["finished"]["merged"], found["spent"]["merges"], found["spent"]["each_merge"]), (2, 1, 5.0))
+
+    def test_trends_counts_a_pull_request_merged_before_its_run_was_noted(self):
+        with mock.patch.object(monitor, "ENOUGH", 1):
+            found = self.read(ended(20, 1, time=at(20, 15, 1)), closed(20, 1))
+        self.assertEqual((found["usual_minutes"]["waited"], found["usual_minutes"]["of"], found["spent"]["merges"]), (0, 1, 1))
+
+    def test_trends_of_a_long_history_dont_take_long(self):
+        lines = [dict(line, when=1e9) for n in range(6000) for line in (ended(20, 1), closed(20, 1))]
+        began = time.monotonic()
+        monitor.figures(lines, 90, 1e9)
+        self.assertLess(time.monotonic() - began, 5)
+
+    def test_trends_first_round_means_its_tests_and_its_review(self):
+        found = self.read(ended(20, 1), ended(20, 2, "blocked", review="FIX"), ended(20, 3, "blocked", tests="failed (1)"),
+                          ended(20, 4, rounds=2), ended(20, 5, tests="skipped"))
+        self.assertEqual(found["first_round"], {"passed": 1, "of": 5})
+
+    def test_trends_tell_the_same_number_in_two_repos_apart(self):
+        found = self.read(ended(20, 1), closed(20, 1), ended(20, 1, repo="o/b"), closed(20, 1, repo="o/b"))
+        self.assertEqual((found["finished"]["merged"], found["usual_minutes"]["of"]), (2, 2))
+
+    def test_trends_puts_a_merge_on_its_own_day_once(self):
+        found = self.read(ended(20, 1), closed(20, 1, "closed"), closed(21, 1, seen=25))  # closed, opened again and merged
+        self.assertEqual(found["finished"], {"merged": 1, "blocked": 0, "closed": 0})
+        self.assertEqual(self.on(found, 21)["merged"], 1)
+        found = self.read(ended(20, 1), dict(closed(20, 1, seen=25), pr_closed_at=None))  # a code host that doesn't say when
+        self.assertEqual(self.on(found, 25)["merged"], 1)
+        found = self.read(ended(20, 1), closed(20, 1), closed(18, 9, seen=20))  # merged before there was a history
+        self.assertEqual(found["finished"]["merged"], 1)
+
+    def test_trends_covers_only_the_days_asked_for(self):
+        lines = [ended(1, 1), closed(1, 1), ended(14, 2), closed(14, 2), ended(13, 3), closed(13, 3), ended(12, 4), closed(14, 4)]
+        found = self.read(*lines)
+        self.assertEqual((found["starts"], found["each"][0]["day"], len(found["each"])), ("2026-12-01", "2026-12-14", 14))
+        self.assertEqual((found["finished"]["merged"], found["spent"]["ended"]), (2, 1))
+        found = self.read(*lines, days=30)
+        self.assertEqual((found["each"][0]["day"], len(found["each"]), found["finished"]["merged"]), ("2026-12-01", 27, 4))
+
+    def test_trends_says_how_many_lines_it_cant_read(self):
+        found = self.read(ended(20, 1), dict(ended(20, 2), v=2), dict(ended(20, 3), v=True), "half a li", "[]", "7", '{"v": 1}',
+                          dict(ended(20, 4), time="soon"), dict(ended(20, 5), at="post:build"), dict(ended(20, 5), at=[]),
+                          dict(ended(20, 6), time="9999-12-31T23:59:59-12:00"), "[" * 3000, "[" * 100000)
+        self.assertEqual((found["spent"]["ended"], self.unread, self.shut), (1, 12, False))
+
+    def test_trends_survives_a_line_someone_edited(self):
+        odd = {"cost_usd": "a lot", "minutes": [], "rounds": {}, "outcome": [], "pr": {}, "repo": [], "issue": {},
+               "pr_closed_at": "0001-01-01T00:00:00+00:00"}
+        for key, value in odd.items():
+            with self.subTest(key=key):
+                self.read(dict(ended(20, 1), **{key: value}), dict(closed(20, 1), **{key: value}))
+        self.assertEqual(self.read(ended(20, 1, cost_usd=-5), ended(20, 2, cost_usd=float("nan")))["spent"]["uncosted"], 2)
+
+    def test_trends_never_reads_through_a_link(self):
+        other = self.dir / "mine.txt"
+        other.write_text(json.dumps(ended(20, 1)))
+        try:
+            (self.dir / "history.jsonl").symlink_to(other)
+        except OSError:
+            self.skipTest("no links here")
+        self.assertEqual(monitor.read_history(self.dir), ([], 0, True))
+
+    def test_trends_reads_a_code_hosts_time_on_every_python(self):
+        for text in ("2026-12-26T10:00:00Z", "2026-12-26T10:00:00.1234567Z", "2026-12-26T10:00:00+00:00", "2026-12-26T02:00:00-08:00"):
+            self.assertEqual(monitor.moment(text), 1798279200.0, text)
+
+
 @needs_core
 class Serving(Files):
     """SEC-001, with the voice extension's checks and tests."""
@@ -1188,11 +1349,24 @@ class Serving(Files):
         self.assertNotEqual(page, self.ask("/")[1])
 
     def test_serve_nothing_without_the_key_or_to_another_host(self):
-        for path in ("/api/state", "/api/files?repo=.&number=4", "/api/issue?repo=.&number=4"):
+        for path in ("/api/state", "/api/trends?days=14", "/api/files?repo=.&number=4", "/api/issue?repo=.&number=4"):
             for headers in ({}, {"X_Monitor_Key": "wrong"}, {"X_Monitor_Key": self.server.key, "Host": "evil.example"}):
                 with self.subTest(path=path, headers=headers):
                     self.assertEqual(self.ask(path, **headers)[0].status, 403)
         self.assertEqual(self.ask("/", Host="evil.example")[0].status, 404)
+
+    def test_serve_the_trends_of_every_loop_here(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(monitor.record_main(io.StringIO(json.dumps({
+                "at": "post:issue", "time": ago(0), "repo": "o/other", "issue": 1, "outcome": "blocked", "cost_usd": 3})), self.dir), 0)
+        with open(self.dir / "history.jsonl", "a") as out:
+            out.write("half a li")
+        for days in monitor.TRENDS_DAYS:
+            found = json.loads(self.ask("/api/trends?days={}".format(days), X_Monitor_Key=self.server.key)[1])
+            self.assertEqual((found["days"], found["finished"]["blocked"], found["spent"]["cost"], found["unread"], found["shut"]),
+                             (days, 1, 3, 1, False))
+        for query in ("", "?days=", "?days=7", "?days=14x", "?days=-14"):
+            self.assertEqual(self.ask("/api/trends" + query, X_Monitor_Key=self.server.key)[0].status, 400)
 
     def test_serve_the_state_and_a_cards_files(self):
         found = json.loads(self.ask("/api/state", X_Monitor_Key=self.server.key)[1])
@@ -1275,6 +1449,24 @@ class Page(unittest.TestCase):
         self.assertEqual(len(re.findall(r"<(?:script|style) nonce=\"__NONCE__\">", self.page)), 2)
         self.assertEqual(len(re.findall(r"<(?:script|style)\b", self.page)), 2)
         self.assertIsNone(re.search(r"<[^>]+\s(?:style|on[a-z]+)=", self.page))  # the policy would drop them unseen
+
+    def test_page_shows_each_view_by_parts_it_has(self):
+        views = re.search(r"const VIEWS = (.*?);\n", self.page, re.S).group(1)
+        parts = re.findall(r'"([a-z]+)"', views)
+        self.assertEqual(sorted(parts), sorted(["board", "filter", "add", "boardfoot", "trends", "period"]))
+        for part in parts:
+            self.assertEqual(self.page.count(' id="{}"'.format(part)), 1, part)
+        self.assertEqual(tuple(map(int, re.findall(r'<option value="(\d+)">\1 days', self.page))), monitor.TRENDS_DAYS)
+
+    def test_page_shows_every_figure_and_how_many_it_rests_on(self):
+        found = monitor.figures([dict(ended(20, 1), when=0.0)], 14, 0.0)
+        self.assertEqual(set(found), {"starts", "days", "each", "finished", "spent", "first_round", "usual_minutes"})
+        for group in ("finished", "spent", "first_round", "usual_minutes"):
+            names = re.search(r"{([^{}]*)} = found\." + group + r"\b", self.page).group(1).split(", ")
+            self.assertEqual(sorted(names), sorted(found[group]), group)
+        for name in found["each"][0]:
+            if name != "ended":  # the table gives the runs with no cost, and the total gives how many there were
+                self.assertIn("one." + name, self.page)
 
     def test_page_has_a_lane_for_every_column(self):
         lanes = re.search(r"const LANES = (.*?);\n", self.page, re.S).group(1)

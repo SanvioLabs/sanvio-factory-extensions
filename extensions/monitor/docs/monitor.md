@@ -71,11 +71,29 @@ when it starts again. A pull request it has seen closed isn't watched any more, 
 you reopen and merge later stays down as closed.
 
 **Turn them on early.** The history starts that day, and nothing can fill in what
-came before. A later version of this page will show it as charts.
+came before.
 
 Lines are kept 90 days, or as many as `SANVIO_KEEP_DAYS` says, and none are dropped
 while `SANVIO_HOLD` is on. A line that can't be read stays. `./factory hooks off monitor` stops it. The file stays
 until you delete it.
+
+## Trends
+
+**Trends**, beside **Board**, shows the history of every loop here, together. Pick
+14, 30 or 90 days.
+
+| Shows | How it's worked out |
+|---|---|
+| How long work takes | The middle pull request of those merged or closed in these days: the time the loop worked on it, then the time from opening it to closing it. It isn't shown for fewer than five |
+| What finished | Pull requests merged each day, and runs that ended blocked |
+| Passed in the first round | Runs whose tests and review both passed in round 1, of all that ended in a pull request or blocked. Skipped tests aren't a pass |
+| What it cost | What the loop's agents reported, each day, for every run that ended. The amount for each merge is all of it divided by the merges it paid for, so it includes work that was blocked. A merge whose run ended before these days isn't counted in it, and the page says how many weren't |
+
+An issue you tried again counts once for each run. If some runs reported no cost, the
+page says how many, and the real figure is higher. An agent that was cut off part way may not have
+reported what it had spent. The page also says how far back the history goes, and how many lines it couldn't read.
+
+Point at a bar for that day's numbers, or open **Each day's numbers** for all of them.
 
 ## When the page isn't sure
 
@@ -88,7 +106,7 @@ until you delete it.
 
 ## What it reads
 
-The page reads the loop's own files in `.loop/`. While it's open and in view, it
+The page reads the loop's own files in `.loop/`, and the history. While it's open and in view, it
 also asks your tracker what's ready and what's blocked, and your code host whether
 the pull requests it shows were merged, once a minute at most. It uses your own
 sign-in, no agent and no model tokens.
