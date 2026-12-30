@@ -92,7 +92,7 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 const LANES = [["waiting", "Waiting", "Nothing is waiting."], ["planning", "Planning", "No plan being written."],
   ["building", "Building", "Nothing being built."], ["checking", "Checking", "Nothing being checked."],
   ["you", "Needs you", "Nothing needs you right now."], ["done", "Done", "Nothing finished yet."]];
-const EVERY = 2000;
+const EVERY = 2000, TOO_LONG = 15000;
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => {
   const made = document.createElement(tag);
@@ -107,11 +107,11 @@ if (location.hash.length > 1) {
 }
 const KEY = sessionStorage.getItem("monitor-key") || "";
 const narrow = matchMedia("(max-width:1000px)");
-let last = "", state = null, timer = 0, clearing = 0, opened = null;
+let last = "", state = null, timer = 0, clearing = 0, opened = null, good = null;
 
-async function get(path, body) {
+async function get(path, body, signal) {
   const answer = await fetch(path, body ? {method: "POST", headers: {"X-Monitor-Key": KEY}, body: JSON.stringify(body)}
-    : {headers: {"X-Monitor-Key": KEY}});
+    : {headers: {"X-Monitor-Key": KEY}, signal});
   const found = await answer.json();
   if (!answer.ok) throw Object.assign(new Error(found.error), {answered: true});
   return found;
@@ -287,8 +287,11 @@ $("box").addEventListener("close", () => {
 async function look() {
   clearTimeout(timer);
   if (document.hidden) return;  // nobody is looking, so nothing is asked
+  // One that never answers would leave the last cards up as if they were new.
+  const waits = new AbortController(), late = setTimeout(() => waits.abort(), TOO_LONG);
   try {
-    const found = await get("/api/state"), text = JSON.stringify(found);
+    const found = await get("/api/state", null, waits.signal), text = JSON.stringify(found);
+    good = new Date();
     say("");
     if (text !== last) {
       last = text;
@@ -297,8 +300,10 @@ async function look() {
       draw();
     }
   } catch (err) {
-    say(err.answered ? err.message : "This page has lost the monitor, so what it shows is old. Run ./factory monitor again.");
+    say((err.answered ? err.message : "This page has lost the monitor. Run ./factory monitor again.")
+      + (good ? " What it shows is from " + good.toLocaleTimeString() + "." : ""));
   }
+  clearTimeout(late);
   clearTimeout(timer);
   timer = setTimeout(look, EVERY);
 }
