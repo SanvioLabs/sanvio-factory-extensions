@@ -47,7 +47,7 @@ class Order(unittest.TestCase):
 
     def taken(self, *children):
         """The number of the child the loop takes for a parent that has these, or None when it waits."""
-        self.loop.tracker = mock.Mock(children=mock.Mock(return_value=[
+        self.loop.tracker = mock.Mock(blockers=mock.Mock(return_value=[]), children=mock.Mock(return_value=[
             {"number": number, "title": "A child", "body": "", "state": state, "markers": list(labels),
              "assignees": []} for number, state, labels in children]))
         step = self.loop.epic_step({"number": 1, "title": "The parent", "body": "", "assignees": [],
