@@ -63,6 +63,21 @@ entry for that folder, then the project's own keys, which win. The factory's
 own `test_command`, `base` and labels describe the factory, so a project never
 inherits them.
 
+## Several repos on one Jira or Azure Boards project
+
+On GitHub each repo has its own issues. On another tracker, one project often
+holds the tickets for many repos, and the ready label is what says which repo a
+ticket is for. Give each project a label of its own in its `loop.json`:
+
+```json
+{"test_command": "npm test", "ready_label": "loop-ready-app"}
+```
+
+Then label a ticket `loop-ready-app` to have it built in `projects/app`. `run`
+refuses a project whose label the factory's own loop or another project also
+watches, because both would build the ticket. A ticket is built in one repo: for
+work that spans two, write a ticket for each.
+
 ## What a project's repo still controls
 
 Put only repos you trust on the loop, because whoever can merge to one
