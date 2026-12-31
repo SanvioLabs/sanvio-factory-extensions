@@ -1,0 +1,30 @@
+{
+  "name": "kanban",
+  "description": "Keep one kanban:<column> label on each ticket, Backlog, Ready, Building, Blocked, Review or Done, so a board in your tracker shows where the loop has it",
+  "commands": {"kanban": {"script": "scripts/kanban.py", "help": "Put each ticket's kanban: label right"}},
+  "hooks": {
+    "sync": {"at": "pre:discover", "script": "scripts/kanban.py", "args": ["hook"], "timeout": 300,
+             "help": "Before the loop looks for work, put the right kanban: label on each open ticket and on the loop's merged ones"},
+    "building": {"at": "pre:build", "script": "scripts/kanban.py", "args": ["hook"], "timeout": 60,
+                 "help": "Move the ticket the loop starts to kanban:building"},
+    "ended": {"at": "post:issue", "script": "scripts/kanban.py", "args": ["hook"], "timeout": 60,
+              "help": "Move the ticket the loop ends to kanban:review when its pull request opened, else to its own column"}
+  },
+  "files": [
+    {"from": "extensions/kanban/scripts/kanban.py", "to": "scripts/kanban.py"},
+    {"from": "extensions/kanban/docs/kanban.md", "to": "docs/kanban.md"},
+    {"from": "extensions/kanban/tests/test_kanban.py", "to": "tests/test_kanban.py"}
+  ],
+  "rows": {
+    "scripts/README.md": [
+      "| [`kanban.py`](kanban.py) | Keeps one `kanban:` label on each ticket for the column the loop has it in: `sync`, `move`. From the `kanban` extension; [`docs/kanban.md`](../docs/kanban.md) has how |"
+    ],
+    "docs/README.md": [
+      "| [`kanban.md`](kanban.md) | The columns the `kanban:` labels show, how to turn them on, and what they never touch. From the `kanban` extension |"
+    ]
+  },
+  "setup": [
+    "Run ./factory kanban sync once to label the tickets you have",
+    "To keep the labels right as the loop works, run ./factory hooks on kanban, then stop the loop and start it again"
+  ]
+}
