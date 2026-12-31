@@ -45,12 +45,33 @@ Ask for what's missing, in one message:
    encryption, longest-lived data first, because traffic recorded now can be
    opened later. Then signatures that must hold for years, such as firmware
    and documents. Short-lived signatures, such as login tokens, come last.
+
+   Within each group, follow NSA's advisory PP-26-4956 of December 2, 2026
+   (see [`docs/pqc.md`](../../docs/pqc.md)): 256-bit curves (X25519, P-256,
+   Ed25519, secp256k1) that protect long-lived data rank above P-384. That's
+   an order to move in, not a claim that either is broken: don't call any
+   algorithm broken in the review unless the scan's status says so. The
+   scan's own priorities stay as they are.
 5. **Write the review** to `.sanvio/pqc/<name>/review.md`, in the shape below.
 6. **Draft tickets**, at most five, in the shape of
    [`.github/ISSUE_TEMPLATE/loop-task.md`](../../.github/ISSUE_TEMPLATE/loop-task.md),
    in the same folder as `ticket-<n>.md`. One change each, with a check that
    fails now and passes after. When algorithms are hard-coded in many places,
    the first ticket puts the choice in one place.
+
+   Read [`references/what-not-to-change.md`](references/what-not-to-change.md)
+   before any ticket. Then each move names the note it follows, and the ticket
+   links it:
+
+   | The move | Note |
+   |---|---|
+   | TLS or key exchange in application code | [`references/languages.md`](references/languages.md) |
+   | TLS at a web server, proxy or cloud load balancer | [`references/infrastructure.md`](references/infrastructure.md) |
+   | Tokens, signed releases, firmware, documents, certificates | [`references/tokens-signing.md`](references/tokens-signing.md) |
+
+   A ticket that moves a server's TLS uses `./factory pqc tls <host>` as its
+   check: `FAIL` now, `PASS` after. Run it only against a host the person
+   names, because it connects.
 7. **Hand it to the reviewer,** [`agents/reviewer.md`](../../agents/reviewer.md),
    in a session of its own. Fix what it finds, then show the person.
 8. **Ask** which tickets to open. Open only those. Leave `loop-ready` off:
