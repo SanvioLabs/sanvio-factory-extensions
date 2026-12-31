@@ -1,0 +1,19 @@
+{
+  "name": "tickets",
+  "description": "Ask your agent to create tickets for a spec, and it drafts one, or one per phase under a parent the loop works in order, and shows you before it creates any",
+  "files": [
+    {"from": "extensions/tickets/steering/tickets.md", "to": "steering/tickets.md"},
+    {"from": "extensions/tickets/tests/test_tickets.py", "to": "tests/test_tickets.py"}
+  ],
+  "rows": {
+    "AGENTS.md": [
+      "| [`steering/tickets.md`](steering/tickets.md) | \"Create tickets for this spec\", or splitting a large piece of work into tickets for the loop. From the `tickets` extension |"
+    ],
+    "steering/README.md": [
+      "| [`tickets.md`](tickets.md) | Turning a spec into tickets, or splitting a large piece of work for the loop. From the `tickets` extension |"
+    ]
+  },
+  "setup": [
+    "Nothing to set up. Ask your agent to \"create tickets for\" a spec: it shows you the drafts first"
+  ]
+}
