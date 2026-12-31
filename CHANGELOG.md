@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2026-12-30 · tickets: a spec becomes tickets
+
+A new extension. Ask your agent to "create tickets for this spec". It drafts one
+ticket when a person could review the whole spec as one pull request. Otherwise it
+drafts one per phase, under a parent that the loop works in order. It shows you every
+draft and where it will go before it creates any, and the ready label is a second yes.
+It's guidance your agent follows, with no script. It works for GitHub, Jira and Azure
+Boards.
+
+**Do:** `./factory add tickets --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/tickets`.
+
 ## 2026-12-29 · jira: Jira Cloud for the loop
 
 Your factory's loop can take its work from a Jira Cloud project and open its pull
