@@ -79,6 +79,9 @@ ALGORITHMS = {
     "TLS 1.0/1.1":    ("protocol",     None,           "broken",  0),
     "TLS 1.2":        ("protocol",     None,           "quantum", 0),
     "Private key":    ("key file",     None,           "exposed", None),
+    "Classical-only key exchange": ("key exchange", "key-agree", "quantum", 0),
+    "Abandoned library":           ("library",      "unknown",   "broken",  None),
+    "hybrid TLS not Go's default before 1.24": ("TLS default", "key-agree", "quantum", 0),
 }
 # CNSA 2.0 allows only the largest sizes, and none of these, though NIST does.
 NOT_CNSA2 = {"AES-128", "AES-192", "SHA-256", "ML-KEM-512", "ML-KEM-768", "ML-DSA-44", "ML-DSA-65", "SLH-DSA"}
@@ -95,6 +98,7 @@ JVM, GO, NET = (".java", ".kt", ".kts", ".scala", ".groovy"), (".go",), (".cs", 
 C, RUST, RUBY, PHP = (".c", ".h", ".cc", ".cpp", ".hpp", ".cxx", ".m", ".mm"), (".rs",), (".rb",), (".php",)
 SHELL = (".sh", ".bash", ".zsh", ".ps1", ".bat", ".yml", ".yaml", ".mk", "Dockerfile", "Makefile")
 TF = (".tf", ".tfvars", ".hcl")
+SSH_CONF = ("sshd_config", "ssh_config")
 CONFIG = (".conf", ".cnf", ".cfg", ".ini", ".json", ".toml", ".xml", ".properties", ".config", ".yml", ".yaml") + TF
 ANY = None
 Q = r"""["'`]"""
@@ -176,15 +180,17 @@ RULES = [
     # Infrastructure as code, servers, SSH and command lines
     (TF, r"\b(?:customer_master_key_spec|key_spec|key_algorithm|algorithm)\s*=\s*\"(RSA|ECDSA|ED25519)", None),
     (TF, r"\b(?:customer_master_key_spec|key_spec|key_algorithm)\s*=\s*\"(EC)C?_", None),
-    (CONFIG, r"(?i)\b(?:ssl_protocols|SSLProtocol|min(?:imum)?_?(?:tls|protocol)_?version)\b[^\n;]*?\bTLSv?1(?:[._][01])?(?![._\d])",
-     "TLS 1.0/1.1"),
+    (CONFIG, r"(?i)\b(?:ssl_protocols|SSLProtocol|min(?:imum)?_?(?:tls|protocol)_?version)\b[^\n;]*?(?<!-)\bTLSv?1(?:[._][01])?(?![._\d])",
+     "TLS 1.0/1.1"),  # "-TLSv1" turns it off, as Apache's SSLProtocol does
     (CONFIG, r"(?i)\bssl_ecdh_curve\s+(?![^\n;]*MLKEM)[^\n;]*?\b(X25519|X448)\b", None),
+    (SSH_CONF, r"(?im)^[ \t]*KexAlgorithms\b(?![^\n]*(?:mlkem|sntrup))", "Classical-only key exchange"),
     (SHELL + CONFIG, r"(?i)\bopenssl\s+genrsa\b|-newkey\s+rsa\b|\bssh-keygen\b[^\n]*-t\s*rsa\b", "RSA"),
     (SHELL, r"(?i)\bssh-keygen\b[^\n]*-t\s*(ed25519|ecdsa|dsa)\b", None),
     # Allowed by NIST, and too small for CNSA 2.0
     (ANY, r"(?i)\baes[-_]?128(?![0-9])", "AES-128"),
     (ANY, r"(?i)\baes[-_]?192(?![0-9])", "AES-192"),
-    (ANY, r"(?i)\bsha-?256\b|\bEVP_sha256\b", "SHA-256"),
+    # Not on an SSH KexAlgorithms line, where curve25519-sha256 is a key exchange, found above
+    (ANY, r"(?im)^(?![ \t]*KexAlgorithms\b)[^\n]*?(?:\bsha-?256\b|\bEVP_sha256\b)", "SHA-256"),
     # Already moved
     (ANY, r"(?i)ML[-_]?KEM[-_]?(512|768|1024)", "ML-KEM"),
     (ANY, r"(?i)ML[-_]?DSA[-_]?(44|65|87)", "ML-DSA"),
@@ -203,7 +209,17 @@ KEY_IDS = [(bytes.fromhex(digits), name) for digits, name in (
     ("0609608648016503040313", "ML-DSA-87"), ("06092a864886f70d010101", "RSA"), ("06072a8648ce3d0201", "EC"),
     ("06032b6570", "EdDSA"), ("06032b656e", "X25519"))]
 RSA_SIZE = re.compile(r"(?<!\d)(1024|2048|3072|4096|8192)(?!\d)")
-HASH_COMMENTS = PY + SHELL + RUBY + TF + (".toml", ".conf", ".cfg", ".properties")
+HASH_COMMENTS = PY + SHELL + RUBY + TF + SSH_CONF + (".toml", ".conf", ".cfg", ".properties")
+
+# Packages that bring weak or early cryptography, each to a name in ALGORITHMS. Looked up in lowercase, with each
+# run of "-", "_" and "." as one "-".
+DEPENDENCIES = {"pycrypto": "Abandoned library", "node-rsa": "RSA", "x25519-dalek": "X25519",
+                "crystals-kyber": "Kyber (before FIPS 203)", "kyber-py": "Kyber (before FIPS 203)"}
+PACKAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+STRING = re.compile(r"\"([^\"]*)\"|'([^']*)'")
+CARGO_SECTION = re.compile(r"\[(?:[^\]]*\.)?(?:dev-|build-)?dependencies(?:\.([\w-]+))?\]")
+GO_VERSION = re.compile(r"(?m)^go[ \t]+1\.(\d+)\b")
+GO_HYBRID = "hybrid TLS not Go's default before 1.24"
 
 PROFILES = {"nist": "NIST (IR 8547, October 2026)", "cnsa2": "NSA CNSA 2.0"}
 PRIORITY = ("urgent", "high", "medium", "low")
@@ -275,12 +291,120 @@ def key_algorithm(body):
     return max(found)[1] if found else None
 
 
+# -- dependency manifests: each reader gives (line index, package name) for what the file declares, nothing else --
+
+def requirements(lines, text):
+    for at, line in enumerate(lines):
+        named = PACKAGE.match(line.strip())
+        if named:
+            yield at, named.group(0)
+
+
+def pyproject(lines, text):
+    """[project] dependencies and [project.optional-dependencies] arrays. Read by lines for where each name is, and
+    checked with tomllib where Python has it (3.11 and later)."""
+    declared = None
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = None
+    if tomllib:
+        try:
+            data = tomllib.loads(text)
+        except ValueError:
+            return
+        project = data.get("project") if isinstance(data.get("project"), dict) else {}
+        extras = project.get("optional-dependencies")
+        arrays = [project.get("dependencies")] + (list(extras.values()) if isinstance(extras, dict) else [])
+        declared = {package(PACKAGE.match(s).group(0)) for array in arrays if isinstance(array, list)
+                    for s in array if isinstance(s, str) and PACKAGE.match(s)}
+    section, inside = "", False
+    for at, line in enumerate(lines):
+        code = re.sub(r"(\"[^\"]*\"|'[^']*')|#.*", lambda m: m.group(1) or "", line)
+        bare = STRING.sub('""', code).strip()
+        if not inside:
+            if bare.startswith("["):
+                section = bare
+                continue
+            key = re.match(r"([\w.-]+)\s*=\s*\[", bare)
+            if not key or not (key.group(1) == "dependencies" and section == "[project]"
+                               or section == "[project.optional-dependencies]"):
+                continue
+            inside, bare = True, bare[key.end():]
+        for first, second in STRING.findall(code):
+            named = PACKAGE.match(first or second)
+            if named and (declared is None or package(named.group(0)) in declared):
+                yield at, named.group(0)
+        if "]" in bare:
+            inside = False
+
+
+def package_json(lines, text):
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return
+    if not isinstance(data, dict):
+        return
+    for section, names in data.items():
+        if not (section == "dependencies" or section.endswith("Dependencies")) or not isinstance(names, dict):
+            continue
+        start = re.search(r'"{}"\s*:'.format(re.escape(section)), text)
+        for name in names:
+            where = re.compile(r'"{}"\s*:'.format(re.escape(name))).search(text, start.end() if start else 0)
+            yield (text.count("\n", 0, where.start()) if where else 0), name
+
+
+def cargo(lines, text):
+    inside = False
+    for at, line in enumerate(lines):
+        bare = line.split("#")[0].strip()
+        if bare.startswith("["):
+            section = CARGO_SECTION.fullmatch(bare)
+            inside = bool(section) and not section.group(1)
+            if section and section.group(1):
+                yield at, section.group(1)
+        elif inside:
+            named = re.match(r"[\"']?([A-Za-z0-9_-]+)[\"']?\s*=", bare)
+            if named:
+                yield at, named.group(1)
+
+
+def go_mod(lines, text):
+    """require lines, each by the last part of its module path that isn't a major version."""
+    block = False
+    for at, line in enumerate(lines):
+        bare, path = line.split("//")[0].strip(), None
+        if block:
+            if bare.startswith(")"):
+                block = False
+            elif bare:
+                path = bare.split()[0]
+        elif re.match(r"require\b", bare):
+            rest = bare[len("require"):].strip()
+            if rest.startswith("("):
+                block = True
+            elif rest:
+                path = rest.split()[0]
+        if path:
+            parts = [p for p in path.split("/") if not re.fullmatch(r"v\d+", p)]
+            yield at, parts[-1] if parts else path
+
+
+MANIFESTS = {"requirements.txt": requirements, "pyproject.toml": pyproject, "package.json": package_json,
+             "Cargo.toml": cargo, "go.mod": go_mod}
+
+
+def package(name):
+    return re.sub(r"[-_.]+", "-", name.lower())
+
+
 def find(name, text):
     """(findings, how many were ignored) for one file: each {file, line, algorithm, size, source}."""
     lines, found, ignored = text.split("\n"), {}, set()
 
-    def add(offset, algorithm, size=None, source="code"):
-        at = text.count("\n", 0, offset)
+    def add(offset, algorithm, size=None, source="code", at=None):
+        at = text.count("\n", 0, offset) if at is None else at
         if source == "code" and commented(lines[at], name):
             return
         if IGNORE.search(lines[at]):
@@ -312,6 +436,16 @@ def find(name, text):
                 add(match.start(), what, source="certificate" if "CERT" in label else "key file")
     for match in SSH_KEY.finditer(text):
         add(match.start(), SSH_NAMES.get(match.group(1), "ECDSA"), source="key file")
+    base = name.rsplit("/", 1)[-1]
+    if base in MANIFESTS:
+        for at, declared in MANIFESTS[base](lines, text):
+            what = DEPENDENCIES.get(package(declared))
+            if what:
+                add(None, what, source="dependency", at=at)
+    if base == "go.mod":
+        for match in GO_VERSION.finditer(text):
+            if int(match.group(1)) < 24:
+                add(match.start(), GO_HYBRID, source="dependency")
     return list(found.values()), len(ignored)
 
 
@@ -347,7 +481,8 @@ def scan(root, profile="nist"):
     items, read, unread, ignored = [], 0, 0, 0
     for name in listed(root):
         base = name.rsplit("/", 1)[-1]
-        if base in SKIP_NAMES or Path(base).suffix.lower() in PROSE or base.endswith(".min.js"):
+        prose = Path(base).suffix.lower() in PROSE and base not in MANIFESTS
+        if base in SKIP_NAMES or prose or base.endswith(".min.js"):
             continue
         text = text_of(root / name)
         if text is None:
@@ -374,6 +509,12 @@ def advice(item, profile):
         return "Take it out of the repo and replace the key"
     if kind == "protocol":
         return "TLS 1.3, which post-quantum key exchange needs"
+    if kind == "TLS default":
+        return "Go 1.24 or later, which offers X25519MLKEM768 by default"
+    if kind == "library":
+        return "A maintained library, such as cryptography or PyCryptodome"
+    if name == "Classical-only key exchange":
+        return "mlkem768x25519-sha256 first in KexAlgorithms"
     if kind == "hash":
         return sha + ("" if name == "SHA-256" else ", unless it's only a checksum")
     if kind == "cipher":
