@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-31 · monitor: a line that sums it up, and a tour
+
+The page now opens with one line: what the loop is on, by name, and how many things need
+you. **Show me around** walks through the page a part at a time, using the issues you have
+now, and reads each step aloud. It speaks only with a voice kept on your computer, so no
+issue title is sent anywhere, and the words are always on screen. Someone who had never
+seen the page took a few minutes to read it, and didn't know where to start.
+
+**Do:** run `./factory update monitor`.
+
 ## 2026-12-31 · pqc: check a server's TLS, and notes for each move
 
 `./factory pqc tls example.com` asks a running server what key exchange it

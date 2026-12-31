@@ -1511,7 +1511,11 @@ class Made {
 }
 const byId = {}, asked = [], replies = {};
 const document = {getElementById: id => byId[id] ??= new Made(id), createElement: tag => new Made(tag), hidden: false,
-  querySelectorAll: () => [], addEventListener() {}, activeElement: null};
+  querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, activeElement: null, body: new Made("body")};
+const said = [], voices = [], mouthNow = {getVoices: () => voices, cancel() {}, speak(words) {
+  said.push([words.voice.name, words.text]); setTimeout(() => words.onend(), 1); }};
+const window = {speechSynthesis: mouthNow};
+class SpeechSynthesisUtterance { constructor(text) { this.text = text; } }
 const location = {hash: "#k"}, history = {replaceState() {}}, sessionStorage = {setItem() {}, getItem: () => "k"};
 const matchMedia = () => ({matches: false, addEventListener() {}}), addEventListener = () => {}, scrollTo = () => {};
 const scrollX = 0, scrollY = 0;
@@ -1571,6 +1575,39 @@ const told = [];
         self.assertEqual(said[0], "")
         self.assertRegex(said[1], r"lost the monitor.* What it shows is from \d")
         self.assertGreater(said[3], said[2])
+
+    SHOP = """state = {repos: [{key: ".", name: "shop", running: true, says: "", command: "", problems: []}], cards: [
+      {repo: ".", number: 4, title: "Print button", column: "building", kind: "now"},
+      {repo: ".", number: 5, title: "New address", column: "you", kind: "blocked"},
+      {repo: ".", number: 6, title: "Right total", column: "you", kind: "pr"}]};"""
+
+    def test_script_sums_the_page_up_in_one_line(self):
+        said = self.play(self.SHOP + """
+          const line = () => { draw(); told.push(byId.sum.textContent); };
+          line(); state.cards.length = 2; line(); state.cards.length = 0; line();
+          state.repos[0].running = null; line();""")
+        self.assertEqual(said, ["Building now: Print button. 2 things need you.", "Building now: Print button. 1 thing needs you.",
+                                "Nothing is being worked on right now. Nothing needs you right now.",
+                                "This page can't tell whether anything is being worked on. Nothing needs you right now."])
+
+    def test_script_tour_speaks_only_with_a_voice_on_this_computer(self):
+        """An online one would send issue titles to whoever runs it."""
+        online = '{name: "Online", lang: "en-US", localService: false, default: true}'
+        said = self.play(self.SHOP + "voices.push(" + online + """);
+          byId.show.onclick(); await wait(30); told.push(said.length, byId.sound.hidden, byId.stop.textContent, byId.tour.hidden);
+          voices.push({name: "Here", lang: "en-GB", localService: true}); byId.sound.onclick(); byId.sound.onclick();
+          await wait(30); told.push([...new Set(said.map(one => one[0]))], byId.sound.hidden, document.body.dataset.tour);
+          byId.end.onclick(); told.push(byId.tour.hidden, document.body.dataset.tour ?? "gone");""")
+        self.assertEqual(said, [0, True, "1 of 4", False, ["Here"], False, "sum", True, "gone"])
+
+    def test_script_tour_goes_on_by_itself_while_it_speaks_and_waits_when_it_doesnt(self):
+        for sound, want in (("true", ["you", True]), ("false", ["steps", False])):
+            with self.subTest(sound=sound):
+                said = self.play(self.SHOP + """voices.push({name: "Here", lang: "en-GB", localService: true});
+                  talks = """ + sound + """; visit(1); await wait(900);
+                  for (let i = 0; talks && i < 40 && document.body.dataset.tour === "steps"; i++) await wait(100);
+                  told.push(document.body.dataset.tour, byId.caption.textContent.includes("2 things need you. The first is: New address."));""")
+                self.assertEqual(said, want)
 
     def test_script_keeps_the_keyboards_place_while_a_button_is_away(self):
         """REQ-009: Stop goes while the loop ends, and Start takes its place a look or two later."""
