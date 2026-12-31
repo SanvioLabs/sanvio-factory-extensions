@@ -66,11 +66,44 @@ think before committing one to a public repo.
 
 To accept one line, say why on that line: `# pqc: ignore checksum only`.
 
+## Check a server's TLS
+
+The scan reads files. To see what a running server agrees, ask it:
+
+```bash
+./factory pqc tls example.com
+./factory pqc tls example.com:8443
+```
+
+It makes three handshakes with OpenSSL: one with OpenSSL's own default offer,
+one offering only the hybrid `X25519MLKEM768`, and one offering only the
+classical `X25519`. For each it prints the group the server agreed and the TLS
+version.
+
+| It prints | Exit | Means |
+|---|---|---|
+| `PASS` | 0 | The default handshake agreed a group that uses ML-KEM |
+| `FAIL` | 1 | It agreed something else, named on the line, or no handshake was made. A timeout after 15 seconds counts as none |
+| `WARN` | unchanged | The server refused `X25519` on its own, so clients without ML-KEM may not connect |
+| `ERROR` | 2 | No OpenSSL 3.5 or later was found, or what you typed isn't a hostname, an IPv4 address or a bracketed IPv6 address such as `[::1]:443` |
+
+It needs OpenSSL 3.5 or later, the first release with ML-KEM. It tries
+`$OPENSSL` first, and only that when it's set, then the `openssl` on your
+`PATH`, then Homebrew's `openssl@3`. macOS ships LibreSSL as `openssl`, which
+won't do: `brew install openssl@3`.
+
+`tls` is the only command here that opens a connection, and only to the host you
+typed. It checks key exchange only: not the certificate, its signature, or SSH.
+A `PASS` is for that one address, from where you ran it. A load balancer or CDN
+in front of other servers may answer differently elsewhere.
+
 ## What it can't see
+
+The scan, which reads only the repo, can't see:
 
 - **Outside the repo:** where TLS ends, your certificates, VPNs, hardware key
   stores, cloud defaults, and other companies' services. For many teams that's
-  most of it.
+  most of it. `pqc tls` checks the first of these, one server at a time.
 - **Inside libraries** that aren't on that list, lock files, and algorithms
   chosen at run time.
 - **Languages without patterns.** It has them for Python, JavaScript,
@@ -90,9 +123,23 @@ It matches patterns, so it's sometimes wrong. The skill's job is to check.
 - **CNSA 2.0** is NSA's stricter set, for US National Security Systems and the
   products bought for them. New purchases must comply from January 1, 2027,
   unless otherwise noted.
+- **NSA advisory PP-26-4956**, December 2, 2026, listed on NSA's
+  [cybersecurity advisories index](https://www.nsa.gov/Press-Room/Cybersecurity-Advisories-Guidance/).
+  Under it, the `pqc-review` skill ranks 256-bit elliptic curves (X25519,
+  P-256, Ed25519, secp256k1) that protect long-lived data above P-384. The
+  scan's priorities don't change.
 
-**Check CNSA 2.0 with NSA before you rely on it.** NSA's site blocks automated
-reading, so that profile was written from search extracts of its
-[FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/1/CSI_CNSA_2.0_FAQ_.PDF)
+**Check CNSA 2.0 and the advisory with NSA before you rely on them.** NSA's site
+blocks automated reading, so that profile was written from search extracts of
+its [FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/1/CSI_CNSA_2.0_FAQ_.PDF)
 and an NSA author's
 [draft TLS profile](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/).
+
+## Credits
+
+`pqc tls` and the `pqc-review` skill's reference notes (languages,
+infrastructure, tokens and signing, and what not to change) are adapted from
+[DrCintas/quantum-safe](https://github.com/DrCintas/quantum-safe), MIT
+licensed, Copyright (c) 2026 dr_cintas. The approach and the topics come from
+there. The code and the wording are this extension's, and each note carries
+the MIT notice.

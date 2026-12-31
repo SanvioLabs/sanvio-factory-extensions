@@ -5,6 +5,10 @@
   "files": [
     {"from": "extensions/pqc/scripts/pqc.py", "to": "scripts/pqc.py"},
     {"from": "extensions/pqc/skills/pqc-review/SKILL.md", "to": "skills/pqc-review/SKILL.md"},
+    {"from": "extensions/pqc/skills/pqc-review/references/languages.md", "to": "skills/pqc-review/references/languages.md"},
+    {"from": "extensions/pqc/skills/pqc-review/references/infrastructure.md", "to": "skills/pqc-review/references/infrastructure.md"},
+    {"from": "extensions/pqc/skills/pqc-review/references/tokens-signing.md", "to": "skills/pqc-review/references/tokens-signing.md"},
+    {"from": "extensions/pqc/skills/pqc-review/references/what-not-to-change.md", "to": "skills/pqc-review/references/what-not-to-change.md"},
     {"from": "extensions/pqc/docs/pqc.md", "to": "docs/pqc.md"},
     {"from": "extensions/pqc/tests/test_pqc.py", "to": "tests/test_pqc.py"}
   ],
@@ -16,14 +20,15 @@
       "| [`pqc-review/`](pqc-review/) | Reviews a repo's cryptography for what a quantum computer would break, and drafts the tickets. From the `pqc` extension |"
     ],
     "scripts/README.md": [
-      "| [`pqc.py`](pqc.py) | Finds the cryptography in a repo: `scan`, `baseline`, `gate`. From the `pqc` extension; [`docs/pqc.md`](../docs/pqc.md) has how |"
+      "| [`pqc.py`](pqc.py) | Finds the cryptography in a repo: `scan`, `baseline`, `gate`, and checks a server's TLS key exchange: `tls`. From the `pqc` extension; [`docs/pqc.md`](../docs/pqc.md) has how |"
     ],
     "docs/README.md": [
-      "| [`pqc.md`](pqc.md) | How to run a post-quantum review, what the priorities mean, and what it can't see. From the `pqc` extension |"
+      "| [`pqc.md`](pqc.md) | How to run a post-quantum review, what the priorities mean, what it can't see, and how to check a server's TLS. From the `pqc` extension |"
     ]
   },
   "setup": [
     "Ask your agent for a post-quantum review of a repo under projects/, or run ./factory pqc scan projects/<name> (python3 scripts/pqc.py scan in a factory from before 2027.01)",
-    "To block new weak cryptography in a repo, run ./factory pqc baseline on it (python3 scripts/pqc.py baseline in a factory from before 2027.01), commit pqc-baseline.json there, and run python3 scripts/pqc.py gate in its CI"
+    "To block new weak cryptography in a repo, run ./factory pqc baseline on it (python3 scripts/pqc.py baseline in a factory from before 2027.01), commit pqc-baseline.json there, and run python3 scripts/pqc.py gate in its CI",
+    "To check whether a server you run agrees a post-quantum key exchange, run ./factory pqc tls <host> (python3 scripts/pqc.py tls in a factory from before 2027.01). It connects to that host, and needs OpenSSL 3.5 or later"
   ]
 }

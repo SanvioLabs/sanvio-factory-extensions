@@ -2,6 +2,25 @@
 
 Newest first.
 
+## 2026-12-31 · pqc: check a server's TLS, and notes for each move
+
+`./factory pqc tls example.com` asks a running server what key exchange it
+agrees. It prints `PASS` and exits 0 when the server agrees an ML-KEM group by
+default, and `FAIL` with the group it got, exit 1, when it doesn't. A `WARN`
+says the server refused classical `X25519` on its own, which locks out older
+clients. It needs OpenSSL 3.5 or later (`$OPENSSL`, the one on `PATH`, or
+Homebrew's `openssl@3`), and it's the only `pqc` command that opens a
+connection, only to the host you type.
+
+The `pqc-review` skill has four reference notes, for moves in application
+code, at servers and load balancers, in tokens and signatures, and on what not
+to change. Each ticket it drafts names the note it follows. It now ranks
+256-bit curves that protect long-lived data above P-384, under NSA's advisory
+PP-26-4956. The scan's priorities are unchanged. The notes and the TLS check
+are adapted from DrCintas/quantum-safe (MIT): `docs/pqc.md` has the credits.
+
+**Do:** run `./factory update pqc` (`python3 scripts/extensions.py update pqc` in a factory from before 2027.01).
+
 ## 2026-12-30 · pqc: dependencies and SSH key exchange
 
 `pqc scan` now reads `requirements.txt`, `pyproject.toml`, `package.json`,

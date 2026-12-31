@@ -5,10 +5,15 @@
     ./factory pqc scan projects/app --profile cnsa2  # against NSA's CNSA 2.0 instead of NIST
     ./factory pqc baseline projects/app              # accept what's there today
     ./factory pqc gate projects/app                  # exit 1 on anything weak that's new since then
+    ./factory pqc tls example.com[:443]              # exit 1 if the server doesn't agree an ML-KEM key exchange
 
-It reads files as text and matches patterns: it runs nothing it scans, opens no connection, and never prints a line
-it matched, only the file, the line number and what was found. A pattern can be wrong both ways, so a finding is a
-place to look, and a clean scan isn't proof. It can't see cryptography outside the repo, such as a load balancer's.
+The scan reads files as text and matches patterns: it runs nothing it scans, opens no connection, and never prints a
+line it matched, only the file, the line number and what was found. A pattern can be wrong both ways, so a finding is
+a place to look, and a clean scan isn't proof. It can't see cryptography outside the repo, such as a load balancer's.
+
+tls is the only command that opens a connection, and only to the host the person typed. It runs OpenSSL 3.5 or later
+($OPENSSL, then the one on PATH, then Homebrew's openssl@3) three times: with OpenSSL's default groups, offering only
+X25519MLKEM768, and offering only X25519. It checks key exchange only, not the certificate.
 
 The scan writes to .sanvio/pqc/<name>/ in the factory, which git ignores: report.md to read, cbom.json (CycloneDX 1.6)
 for other tools, findings.json for the pqc-review skill. A line holding "pqc: ignore <why>" is left out and counted.
@@ -22,6 +27,7 @@ import binascii
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -649,6 +655,111 @@ def gate(root):
     return out
 
 
+# -- a server's TLS --------------------------------------------------------
+
+TIMEOUT = 15
+HOMEBREW = ("/opt/homebrew/opt/openssl@3/bin/openssl", "/usr/local/opt/openssl@3/bin/openssl")
+LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+HOSTNAME = re.compile(r"(?=[A-Za-z0-9.-]{{1,253}}$){0}(?:\.{0})*".format(LABEL))
+IPV4 = re.compile(r"(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)")
+IPV4_LIKE = re.compile(r"[\d.]+")  # all digits and dots, so an address, which IPV4 decides
+IPV6 = re.compile(r"\[(?=[^\]]*:)[0-9A-Fa-f:.]{2,45}\]")
+TARGET = re.compile(r"(\[[^\]]*\]|[^:\[\]]+)(?::(\d{1,5}))?")
+# (what it's called, the groups offered). None leaves the offer to OpenSSL, which from 3.5 puts X25519MLKEM768 first.
+HANDSHAKES = (("default", None), ("X25519MLKEM768 only", "X25519MLKEM768"), ("X25519 only", "X25519"))
+# OpenSSL names the group it agreed in a line that differs between 3.x releases. The first that's there wins.
+GROUPS = [re.compile(r"(?m)^{}:\s*([^,\s]+)".format(line))
+          for line in (r"Negotiated (?:TLS1\.3 )?group", r"(?:Server|Peer) Temp Key")]
+VERSION = re.compile(r"(?m)^(?:New, |Protocol version: |\s*Protocol\s*:\s*)(TLSv1(?:\.\d)?|SSLv3)\b")
+
+
+def target(typed):
+    """(host, port) from HOST[:PORT], for a hostname, an IPv4 address or a bracketed IPv6 address. Raises Unusable for
+    anything else, before anything runs."""
+    whole = TARGET.fullmatch(typed or "")
+    host, port = (whole.group(1), int(whole.group(2) or 443)) if whole else ("", 0)
+    if IPV4_LIKE.fullmatch(host):
+        fits = IPV4.fullmatch(host)
+    elif host.startswith("["):
+        fits = IPV6.fullmatch(host)
+    else:
+        fits = HOSTNAME.fullmatch(host)  # which starts with a letter or digit, never "-"
+    if not fits:
+        raise Unusable("{!r} isn't a hostname, an IPv4 address or a bracketed IPv6 address, with :PORT if not 443"
+                       .format(typed))
+    if not 1 <= port <= 65535:
+        raise Unusable("port {} isn't between 1 and 65535".format(port))
+    return host, port
+
+
+def openssl_version(path):
+    """(major, minor, what it said) for an OpenSSL, or None for one that won't run or is LibreSSL."""
+    try:
+        done = subprocess.run([path, "version"], capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    said = done.stdout.decode("utf-8", "replace").strip()
+    number = re.match(r"OpenSSL (\d+)\.(\d+)", said)
+    return (int(number.group(1)), int(number.group(2)), said) if done.returncode == 0 and number else None
+
+
+def find_openssl():
+    """(path, what it said) for an OpenSSL 3.5 or later. $OPENSSL, when set, is the only one tried."""
+    chosen = os.environ.get("OPENSSL")
+    places = [chosen] if chosen else [shutil.which("openssl")] + list(HOMEBREW)
+    for path in places:
+        found = openssl_version(path) if path else None
+        if found and found[:2] >= (3, 5):
+            return path, found[2]
+    raise Unusable("this needs OpenSSL 3.5 or later, for ML-KEM, and found none{}. Install it, or set OPENSSL to "
+                   "its path".format(" at $OPENSSL" if chosen else " on PATH or from Homebrew"))
+
+
+def handshake(openssl, host, port, groups):
+    """(agreed group, TLS version), each None when OpenSSL didn't say. (None, None) for no handshake."""
+    address = "{}:{}".format(host, port)
+    command = [openssl, "s_client", "-connect", address]
+    if not host.startswith("[") and not IPV4.fullmatch(host):
+        command += ["-servername", host]  # a name for SNI: an address is never sent as one
+    if groups:
+        command += ["-groups", groups]
+    try:
+        done = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    said = (done.stdout + b"\n" + done.stderr).decode("utf-8", "replace")
+    group, version = next(filter(None, (g.search(said) for g in GROUPS)), None), VERSION.search(said)
+    if done.returncode != 0 or not (group or version):
+        return None, None
+    return group.group(1) if group else None, version.group(1) if version else None
+
+
+def tls(typed):
+    """(exit code, lines to print) for one server."""
+    host, port = target(typed)
+    openssl, which = find_openssl()
+    address = "{}:{}".format(host, port)
+    out, got = ["Using {} ({})".format(which, openssl)], {}
+    for name, groups in HANDSHAKES:
+        got[name] = handshake(openssl, host, port, groups)
+        group, version = got[name]
+        out.append("  {:<20} {}".format(name, "{} over {}".format(group or "group not shown", version or "TLS")
+                                        if group or version else "no handshake"))
+    group = got["default"][0]
+    if group and "MLKEM" in group.upper():
+        code = 0
+        out.append("PASS {} agreed {}, which uses ML-KEM, by default".format(address, group))
+    else:
+        code = 1
+        out.append("FAIL {} {} by default, with no ML-KEM. Traffic recorded now could be read by a large quantum "
+                   "computer".format(address, "agreed " + group if group else "gave no group" if got["default"][1]
+                                     else "made no handshake"))
+    if got["X25519 only"] == (None, None):
+        out.append("WARN {} refused a handshake offering only X25519, so a client without ML-KEM may not connect"
+                   .format(address))
+    return code, out
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -661,10 +772,20 @@ def main(argv=None):
             one.add_argument("--profile", choices=sorted(PROFILES), default="nist")
         if name == "scan":
             one.add_argument("--out", help="where to write, instead of .sanvio/pqc/<name>/ in the factory")
+    one = sub.add_parser("tls", help="exit 1 if a server doesn't agree an ML-KEM key exchange (connects to it)")
+    one.add_argument("target", metavar="HOST[:PORT]", help="the server to connect to; the port is 443 if left out")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if args.command == "tls":
+        try:
+            code, lines = tls(args.target)
+        except Unusable as err:
+            print("ERROR {}".format(err), file=sys.stderr)
+            return 2
+        print("\n".join(lines))
+        return code
     root = Path(args.folder).resolve()
     try:
         if args.command == "gate":

@@ -1,17 +1,19 @@
 """The pqc extension: find a repo's cryptography and say what a quantum computer would break.
 
 Runs in a factory, as extensions.py places it. Every key here is made of zeros around a real identifier: none works.
-Standard library only, Python 3.9+.
+The tls tests run a stand-in openssl and open no connection. Standard library only, Python 3.9+.
 """
 import base64
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -264,6 +266,147 @@ class Gate(Repo):
             with self.subTest(text):
                 self.write(pqc.BASELINE, text)
                 self.assertEqual(self.run_it("gate", str(self.root))[0], 2)
+
+
+# A stand-in for openssl. It writes each call to calls.log, then answers from answers.json: "version" for
+# `openssl version`, and for s_client the group a server would agree for each offer ("default" when no -groups), or
+# null for a failed handshake. "style": "temp" names the group as OpenSSL before 3.5 did.
+STAND_IN = '''import json, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+args = sys.argv[1:]
+with open(str(here / "calls.log"), "a") as log:
+    log.write(json.dumps(args) + "\\n")
+answers = json.loads((here / "answers.json").read_text())
+if args[:1] == ["version"]:
+    print(answers["version"])
+    sys.exit(0)
+group = answers.get(args[args.index("-groups") + 1] if "-groups" in args else "default")
+if not group:
+    sys.stderr.write("handshake failure\\n")
+    sys.exit(1)
+print("CONNECTED(00000003)")
+if answers.get("style") == "temp":
+    print("Server Temp Key: {}, 253 bits".format(group))
+print("---")
+print("New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384")
+if answers.get("style") != "temp":
+    print("Negotiated TLS1.3 group: {}".format(group))
+'''
+
+
+class Tls(Repo):
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root.parent / "bin"
+        self.bin.mkdir()
+        script = self.bin / "openssl.py"
+        script.write_text("#!{}\n{}".format(sys.executable, STAND_IN), encoding="utf-8")
+        if os.name == "nt":
+            path = self.bin / "openssl.cmd"
+            path.write_text('@"{}" "{}" %*\r\n'.format(sys.executable, script), encoding="utf-8")
+        else:
+            script.chmod(0o755)
+            path = script
+        patched = mock.patch.dict(os.environ, {"OPENSSL": str(path)})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.answer(default="X25519MLKEM768", X25519MLKEM768="X25519MLKEM768", X25519="X25519")
+
+    def answer(self, version="OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)", **groups):
+        (self.bin / "answers.json").write_text(json.dumps(dict(groups, version=version)), encoding="utf-8")
+
+    def calls(self):
+        log = self.bin / "calls.log"
+        if not log.exists():
+            return []
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+    def test_a_hybrid_by_default_passes(self):
+        code, said = self.run_it("tls", "example.com")
+        self.assertEqual(code, 0, said)
+        self.assertIn("PASS example.com:443 agreed X25519MLKEM768", said)
+        self.assertRegex(said, r"X25519 only +X25519 over TLSv1\.3")
+        self.assertNotIn("WARN", said)
+
+    def test_no_ml_kem_by_default_fails_and_names_the_group(self):
+        self.answer(default="X25519", X25519MLKEM768=None, X25519="X25519")
+        code, said = self.run_it("tls", "example.com")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL example.com:443 agreed X25519 by default", said)
+
+    def test_the_group_line_before_openssl_3_5_is_read_too(self):
+        self.answer(default="X25519MLKEM768", X25519MLKEM768="X25519MLKEM768", X25519="X25519", style="temp")
+        self.assertEqual(self.run_it("tls", "example.com")[0], 0)
+        self.answer(default="X25519", X25519="X25519", style="temp")
+        self.assertIn("agreed X25519 by default", self.run_it("tls", "example.com")[1])
+
+    def test_refusing_x25519_alone_warns_and_still_passes(self):
+        self.answer(default="X25519MLKEM768", X25519MLKEM768="X25519MLKEM768", X25519=None)
+        code, said = self.run_it("tls", "example.com")
+        self.assertEqual(code, 0)
+        self.assertIn("WARN example.com:443 refused a handshake offering only X25519", said)
+
+    def test_it_needs_openssl_3_5(self):
+        for version in ("LibreSSL 3.3.6", "OpenSSL 3.4.1 11 Feb 2025", "OpenSSL 1.1.1w 11 Sep 2023"):
+            with self.subTest(version):
+                self.answer(version=version, default="X25519MLKEM768")
+                (self.bin / "calls.log").unlink(missing_ok=True)
+                code, said = self.run_it("tls", "example.com")
+                self.assertEqual(code, 2)
+                self.assertIn("ERROR this needs OpenSSL 3.5 or later", said)
+                self.assertEqual(self.calls(), [["version"]])  # it never connected
+
+    def test_a_host_that_isnt_one_runs_nothing(self):
+        for typed in ("-x", "-", "a;b", "a b", "example.com:0", "example.com:65536", "::1", "999.1.1.1", "$(id)", ""):
+            with self.subTest(typed):
+                with self.assertRaises(pqc.Unusable):
+                    pqc.tls(typed)
+        code, said = self.run_it("tls", "a;b")
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR 'a;b' isn't a hostname", said)
+        self.assertEqual(self.calls(), [])
+
+    def test_the_port_and_the_name_it_sends(self):
+        self.run_it("tls", "example.com")
+        connects = [c for c in self.calls() if c[:1] == ["s_client"]]
+        self.assertEqual(len(connects), 3)
+        for call in connects:
+            self.assertEqual(call[1:5], ["-connect", "example.com:443", "-servername", "example.com"])
+        self.assertEqual([c[c.index("-groups") + 1] if "-groups" in c else None for c in connects],
+                         [None, "X25519MLKEM768", "X25519"])
+        (self.bin / "calls.log").unlink()
+        self.run_it("tls", "[::1]:8443")
+        self.assertIn(["s_client", "-connect", "[::1]:8443"], self.calls())
+
+    def test_every_command_is_a_list_with_a_timeout_and_no_input(self):
+        seen, real = [], subprocess.run
+
+        def spy(command, **kwargs):
+            seen.append((command, kwargs))
+            return real(command, **kwargs)
+
+        with mock.patch.object(pqc.subprocess, "run", spy):
+            self.run_it("tls", "example.com:8443")
+        self.assertEqual(len(seen), 4)
+        for command, kwargs in seen:
+            self.assertIsInstance(command, list)
+            self.assertEqual(kwargs.get("timeout"), 15)
+            self.assertIs(kwargs.get("stdin"), subprocess.DEVNULL)
+            self.assertFalse(kwargs.get("shell"))
+
+    def test_a_timeout_is_a_failed_handshake(self):
+        real = subprocess.run
+
+        def slow(command, **kwargs):
+            if "s_client" in command and "-groups" not in command:
+                raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
+            return real(command, **kwargs)
+
+        with mock.patch.object(pqc.subprocess, "run", slow):
+            code, said = self.run_it("tls", "example.com")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL example.com:443 made no handshake by default", said)
 
 
 if __name__ == "__main__":
