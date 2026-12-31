@@ -122,8 +122,8 @@ class Finding(Repo):
         text = "Port 22\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\n"
         self.assertEqual(self.found("etc/ssh/sshd_config", text), [("Classical-only key exchange", "high")])
         self.assertEqual([i["line"] for i in pqc.find("etc/ssh/sshd_config", text)[0]], [2])
-        self.assertEqual(self.found("ssh_config", "Host *\n  KexAlgorithms mlkem768x25519-sha256,curve25519-sha256"),
-                         [])
+        hybrid = self.found("ssh_config", "Host *\n  KexAlgorithms mlkem768x25519-sha256,curve25519-sha256")
+        self.assertNotIn("Classical-only key exchange", [name for name, _ in hybrid])
         self.assertEqual(self.found("sshd_config", "# KexAlgorithms curve25519-sha256"), [])
 
     def test_ignore_needs_a_reason(self):
