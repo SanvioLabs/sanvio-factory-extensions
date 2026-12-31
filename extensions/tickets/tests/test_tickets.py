@@ -1,5 +1,5 @@
-"""The tickets extension: what steering/tickets.md tells an agent is still how this factory's loop works. If the loop or
-the issue template changes, these fail, and the file needs the same change. No agent and no network.
+"""The tickets extension: what steering/tickets.md and skills/create-ticket tell an agent is still how this factory's loop
+works. If the loop or the issue template changes, these fail, and the file needs the same change. No agent and no network.
 From Sanvio Factory Extensions by Sanvio Labs, MIT: https://github.com/SanvioLabs/sanvio-factory-extensions
 """
 
@@ -31,6 +31,26 @@ class Template(unittest.TestCase):
         self.assertTrue(links)
         for link in links:
             self.assertTrue((ROOT / "steering" / link).resolve().is_file(), link)
+
+
+class Skill(unittest.TestCase):
+    """skills/create-ticket: the sections and files it names are still this factory's."""
+
+    HERE = ROOT / "skills" / "create-ticket"
+    SKILL = (HERE / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_every_section_it_names_is_in_the_issue_template(self):
+        template = (ROOT / ".github" / "ISSUE_TEMPLATE" / "loop-task.md").read_text(encoding="utf-8")
+        named = re.findall(r"(?m)^\s*- \*\*(.+?):\*\*", self.SKILL)
+        self.assertEqual(len(named), 3)
+        for section in named:
+            self.assertIn("## " + section + "\n", template)
+
+    def test_every_file_it_links_to_is_here(self):
+        links = re.findall(r"\]\((\.\./[^)#]+)", self.SKILL)
+        self.assertTrue(links)
+        for link in links:
+            self.assertTrue((self.HERE / link).resolve().is_file(), link)
 
 
 class Order(unittest.TestCase):

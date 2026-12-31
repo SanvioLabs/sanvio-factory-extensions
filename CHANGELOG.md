@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-31 · tickets: one ready ticket from a rough idea
+
+Tell your agent an idea and ask for a ticket. The `tickets` extension's new
+`create-ticket` skill reads the repo and its open issues, drafts one ticket in
+the issue template's sections, and asks you for any decision it can't make. It
+creates the issue only on a yes, and adds the ready label only on a second,
+separate yes. A spec with phases still goes through `steering/tickets.md`.
+
+**Do:** run `./factory update tickets` (`python3 scripts/extensions.py update tickets` in a factory from before 2027.01).
+
 ## 2026-12-31 · pqc: check a server's TLS, and notes for each move
 
 `./factory pqc tls example.com` asks a running server what key exchange it
