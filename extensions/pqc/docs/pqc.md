@@ -124,7 +124,7 @@ It matches patterns, so it's sometimes wrong. The skill's job is to check.
   products bought for them. New purchases must comply from January 1, 2027,
   unless otherwise noted.
 - **NSA advisory PP-26-4956**, December 2, 2026, listed on NSA's
-  [cybersecurity advisories index](https://www.nsa.gov/Press-Room/Cybersecurity-Advisories-Guidance/).
+  [cybersecurity advisories index](https://www.nsa.gov/Cybersecurity/Cybersecurity-Advisories-Guidance/).
   Under it, the `pqc-review` skill ranks 256-bit elliptic curves (X25519,
   P-256, Ed25519, secp256k1) that protect long-lived data above P-384. The
   scan's priorities don't change.
