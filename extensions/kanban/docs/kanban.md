@@ -46,7 +46,7 @@ Then stop the loop and start it again. Three hooks run:
   loop's tickets whose pull request was merged, which closed them
 - when the loop starts a ticket, it moves to Building
 - when the loop ends a ticket, it moves to Review if its pull request opened,
-  and to its own column if not
+  unless it has the blocked label, and to its own column if not
 
 To put one ticket in a column by hand:
 

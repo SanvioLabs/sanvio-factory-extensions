@@ -176,8 +176,9 @@ def hook(event, root):
     elif at == "pre:build" and type(number) is int:
         board.move(number, "building")
     elif at == "post:issue" and type(number) is int:
-        if event.get("outcome") == "pr" and event.get("pr"):
-            board.move(number, "review")
+        if event.get("outcome") == "pr" and event.get("pr"):  # its pull request just opened; the blocked label comes first
+            labels = board.labels_of(number)
+            board.put(number, labels, column(labels, None, "OPEN", board.ready, board.blocked))
         else:
             board.place(number, None, loop_rows(root).get(number))
 

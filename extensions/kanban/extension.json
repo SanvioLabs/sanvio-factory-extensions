@@ -8,7 +8,7 @@
     "building": {"at": "pre:build", "script": "scripts/kanban.py", "args": ["hook"], "timeout": 60,
                  "help": "Move the ticket the loop starts to kanban:building"},
     "ended": {"at": "post:issue", "script": "scripts/kanban.py", "args": ["hook"], "timeout": 60,
-              "help": "Move the ticket the loop ends to kanban:review when its pull request opened, else to its own column"}
+              "help": "Move the ticket the loop ends to kanban:review when its pull request opened and it isn't blocked, else to its own column"}
   },
   "files": [
     {"from": "extensions/kanban/scripts/kanban.py", "to": "scripts/kanban.py"},

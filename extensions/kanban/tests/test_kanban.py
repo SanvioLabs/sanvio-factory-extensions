@@ -120,6 +120,11 @@ class KanbanTest(unittest.TestCase):
         self.hook(at="pre:discover")
         self.assertEqual(self.kanban_labels(2), ["kanban:ready"])
 
+    def test_a_pull_request_on_a_blocked_ticket_leaves_it_blocked(self):
+        self.issue(12, READY, BLOCKED, "kanban:building")
+        self.hook(at="post:issue", issue=12, outcome="pr", pr="https://github.com/o/r/pull/12")
+        self.assertEqual(self.kanban_labels(12), ["kanban:blocked"])
+
     def test_one_kanban_label_at_a_time(self):
         self.issue(3, READY, "kanban:backlog", "kanban:review", "kanban:ready")
         self.run_kanban("sync")
@@ -131,10 +136,12 @@ class KanbanTest(unittest.TestCase):
         self.issue(4, READY)
         self.issue(5)
         self.run_kanban("sync")
-        before = len(self.gh.edits())
+        before, asked = len(self.gh.edits()), len(self.gh.calls)
         self.assertTrue(before)
         self.run_kanban("sync")
         self.assertEqual(len(self.gh.edits()), before)
+        # It has to read the tickets again to know nothing moved, but that's all it does.
+        self.assertEqual([call[:2] for call in self.gh.calls[asked:]], [["issue", "list"]])
 
     def test_missing_label_is_made_once(self):
         self.issue(6)
@@ -168,7 +175,8 @@ class KanbanTest(unittest.TestCase):
                 for flag, value in zip(call[3::2], call[4::2]):
                     self.assertTrue(all(l.startswith("kanban:") for l in value.split(",")), call)
         self.assertEqual(self.gh.issues[9]["labels"], [READY, "bug", "kanban:ready"])
-        self.assertEqual(self.gh.issues[10]["labels"], ["bug", "kanban:ready"])
+        # A move by hand lasts until the next sync, which puts 10 back in Backlog: it has no ready label.
+        self.assertEqual(self.gh.issues[10]["labels"], ["bug", "kanban:backlog"])
 
     def test_a_wrong_column_or_issue_is_refused(self):
         self.issue(11)
