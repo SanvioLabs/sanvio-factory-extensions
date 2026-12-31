@@ -12,7 +12,7 @@ ticket's pull request. It adds and takes off only `kanban:` labels, and a `gh`
 failure never stops the loop: the next sync puts the label right.
 `docs/kanban.md` has the columns.
 
-**Do:** run `./factory add kanban`, merge its pull request, then run `./factory hooks on kanban` and start the loop again.
+**Do:** run `./factory add kanban`, merge its pull request, and run `./factory kanban sync`. On a factory on 2027.01 or later, run `./factory hooks on kanban` and start the loop again, so the labels stay right as it works.
 
 ## 2026-12-31 · pqc: check a server's TLS, and notes for each move
 

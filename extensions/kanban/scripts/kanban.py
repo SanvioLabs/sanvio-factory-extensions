@@ -11,13 +11,18 @@ The columns are Backlog, Ready, Building, Blocked, Review and Done. Each comes f
     Done      its pull request was merged
     Blocked   it has the blocked label
     Review    its pull request is open
-    Building  the loop is working on it: planning, building or testing
+    Building  a loop that's running is working on it: planning, building or testing
     Ready     it has the ready label
     Backlog   anything else
 
+A pull request link in .loop/status.json is used only when it's a pull request on this repo's own host and repo, since
+an agent's code can write to that file. A ticket is unblocked the loop's own way: its blocked label is replaced with
+the ready one.
+
 It adds the one right kanban: label, takes off any other kanban: label, and makes a missing kanban: label first. It
 never adds or takes off a label without the kanban: prefix, the ready and blocked labels included. When gh fails it
-says why and exits 0, so the loop carries on, and the next sync puts the label right.
+says why and exits 0, so the loop carries on, and the next sync puts the label right. A ticket gh fails on doesn't stop
+a sync: the rest are still put right.
 
 Standard library only, Python 3.9+.
 From the kanban extension, https://github.com/SanvioLabs/sanvio-factory-extensions, MIT. docs/kanban.md has more.
@@ -25,7 +30,9 @@ From the kanban extension, https://github.com/SanvioLabs/sanvio-factory-extensio
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 PREFIX = "kanban:"
@@ -36,7 +43,8 @@ WHAT = {"backlog": "Not on the loop yet", "ready": "Waits for the loop", "buildi
         "blocked": "The loop stopped on it", "review": "Its pull request waits for review",
         "done": "Its pull request was merged"}
 GH_SECONDS = 60
-LISTED = 500  # open tickets one sync looks at
+LISTED = 500  # open tickets one sync looks at, the newest first
+ASK_AT_MOST = 120  # seconds a sync keeps asking about the rest once gh has failed on one
 
 
 class GhFailed(Exception):
@@ -57,12 +65,31 @@ def run_gh(args):
     return done.stdout
 
 
-def loop_labels(root):
-    """(ready label, blocked label), as the loop reads them from loop.json."""
+def the_loop(root):
     sys.path.insert(0, str(root / "scripts"))
     import loop
-    cfg = loop.load_config(root)
+    return loop
+
+
+def loop_labels(root):
+    """(ready label, blocked label), as the loop reads them from loop.json."""
+    cfg = the_loop(root).load_config(root)
     return cfg["ready_label"], cfg["blocked_label"]
+
+
+def loop_running(root):
+    """Whether a loop is running, or None when it can't tell. A loop that was stopped or killed leaves its last ticket
+    as working in status.json, so that word alone doesn't make it Building. A core from before 2027.01 has no
+    loop.running, so there it's the PID in the lock."""
+    try:
+        loop = the_loop(root)
+        if getattr(loop, "running", None):
+            return loop.running(root / ".loop")
+        return bool(loop.pid_alive(int((root / ".loop" / "lock").read_text())))
+    except FileNotFoundError:
+        return False
+    except Exception:  # noqa: BLE001 - when it can't tell, the loop's own word stands
+        return None
 
 
 def loop_rows(root):
@@ -84,8 +111,9 @@ def names(labels):
     return [label["name"] if isinstance(label, dict) else str(label) for label in labels or []]
 
 
-def column(labels, row, pr, ready, blocked):
-    """The one column for a ticket. pr is its pull request's state: OPEN, MERGED, CLOSED or None."""
+def column(labels, row, pr, ready, blocked, running=None):
+    """The one column for a ticket. pr is its pull request's state: OPEN, MERGED, CLOSED or None. running is whether a
+    loop is running: False means a working row was left by a loop that stopped."""
     state = (row or {}).get("state")
     if pr == "MERGED" or state == "merged":
         return "done"
@@ -93,7 +121,7 @@ def column(labels, row, pr, ready, blocked):
         return "blocked"
     if pr == "OPEN":
         return "review"
-    if state == "working":
+    if state == "working" and running is not False:
         return "building"
     if ready in labels:
         return "ready"
@@ -108,15 +136,40 @@ class Board:
         self.repo = ["--repo", repo] if repo else []
         self.ready, self.blocked = labels or loop_labels(root)
         self.made = None  # the kanban: labels the repo has, once asked
+        self.home = None  # (host, /owner/repo) of the repo, once asked
+        self.running = None  # [whether a loop is running], once asked
+        self.failed = []  # (ticket, why) for each one gh failed on in a sync
 
     def ask(self, args):
         return json.loads(self.gh(list(args) + self.repo) or "null")
 
-    def pr_state(self, row):
-        link = (row or {}).get("pr")
-        if (row or {}).get("state") not in ("pr", "merged") or not isinstance(link, str) or not link:
+    def ours(self, link):
+        """link when it's a pull request on this repo's own host and repo, else None. status.json is a file an agent's
+        code can write to, so its word alone doesn't send gh, with its token, to another site, or hand gh a flag."""
+        if not isinstance(link, str) or link.startswith("-") or any(c.isspace() or ord(c) < 32 for c in link):
             return None
-        return self.ask(["pr", "view", link, "--json", "state"]).get("state")
+        if self.home is None:
+            # gh repo view takes the repo by itself, not with --repo
+            url = (json.loads(self.gh(["repo", "view"] + self.repo[1:] + ["--json", "url"]) or "null") or {}).get("url")
+            parts = urlsplit(url if isinstance(url, str) else "")
+            self.home = (parts.netloc.lower(), parts.path.rstrip("/").lower()) if parts.scheme == "https" else ("", "")
+        host, repo = self.home
+        parts = urlsplit(link)
+        head, _, number = parts.path.rstrip("/").rpartition("/pull/")
+        if not host or parts.scheme != "https" or parts.netloc.lower() != host or parts.query or parts.fragment:
+            return None
+        return link if head.lower() == repo and number.isdigit() else None
+
+    def pr_state(self, row):
+        if (row or {}).get("state") not in ("pr", "merged"):
+            return None
+        link = self.ours(row.get("pr"))
+        return self.ask(["pr", "view", link, "--json", "state"]).get("state") if link else None
+
+    def loop_running(self):
+        if self.running is None:
+            self.running = [loop_running(self.root)]
+        return self.running[0]
 
     def make(self, label):
         if self.made is None:
@@ -148,19 +201,36 @@ class Board:
 
     def place(self, number, labels=None, row=None):
         labels = self.labels_of(number) if labels is None else labels
-        return self.put(number, labels, column(labels, row, self.pr_state(row), self.ready, self.blocked))
+        running = self.loop_running() if (row or {}).get("state") == "working" else None
+        return self.put(number, labels, column(labels, row, self.pr_state(row), self.ready, self.blocked, running))
 
     def sync(self):
+        """Put each ticket right. One that gh fails on is named, kept in self.failed, and the rest still go, until gh
+        has failed and ASK_AT_MOST seconds have passed, so a gh that's down doesn't hold the loop up for long."""
         rows = loop_rows(self.root)
         listed = self.ask(["issue", "list", "--state", "open", "--limit", str(LISTED), "--json", "number,labels"])
-        seen = set()
-        for issue in listed or []:
-            seen.add(issue["number"])
-            self.place(issue["number"], names(issue.get("labels")), rows.get(issue["number"]))
+        listed = listed if isinstance(listed, list) else []
+        if len(listed) >= LISTED:
+            print("kanban: the repo has {0} or more open tickets, and a sync looks at the newest {0}. Older ones keep "
+                  "the kanban: label they have.".format(LISTED), file=sys.stderr)
+        todo = [(issue["number"], names(issue.get("labels"))) for issue in listed]
+        seen = {number for number, _ in todo}
         # A merge closes its ticket, so the loop's own tickets with a pull request are looked at too, once each.
-        for number, row in rows.items():
-            if number not in seen and row.get("state") in ("pr", "merged"):
-                self.place(number, None, row)
+        todo += [(number, None) for number, row in rows.items()
+                 if number not in seen and row.get("state") in ("pr", "merged")]
+        began = time.monotonic()
+        for at, (number, labels) in enumerate(todo):
+            if self.failed and time.monotonic() - began > ASK_AT_MOST:
+                left = len(todo) - at
+                print("kanban: gh kept failing, so {} ticket{} wait for the next sync.".format(
+                    left, "" if left == 1 else "s"), file=sys.stderr)
+                break
+            try:
+                self.place(number, labels, rows.get(number))
+            except (GhFailed, ValueError, KeyError, TypeError, AttributeError) as err:
+                self.failed.append((number, err))
+                print("kanban: #{} left as it was ({}). The next sync puts it right.".format(number, err),
+                      file=sys.stderr)
 
     def move(self, number, where):
         return self.put(number, self.labels_of(number), where)

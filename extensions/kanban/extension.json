@@ -25,6 +25,6 @@
   },
   "setup": [
     "Run ./factory kanban sync once to label the tickets you have",
-    "To keep the labels right as the loop works, run ./factory hooks on kanban, then stop the loop and start it again"
+    "To keep the labels right as the loop works, on a factory on 2027.01 or later, run ./factory hooks on kanban, then stop the loop and start it again"
   ]
 }

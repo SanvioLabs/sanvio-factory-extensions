@@ -23,15 +23,17 @@ class FakeGh:
         self.issues = {}  # {number: {"labels": [...], "state": "OPEN"}}
         self.prs = {}  # {link: state}
         self.repo_labels = {READY, BLOCKED, "bug"}
-        self.calls, self.fail = [], False
+        self.calls, self.fail, self.fail_on = [], False, set()
 
     def edits(self):
         return [call for call in self.calls if call[:2] in (["issue", "edit"], ["label", "create"])]
 
     def __call__(self, args):
         self.calls.append(list(args))
-        if self.fail:
+        if self.fail or (args[:2] in (["issue", "view"], ["issue", "edit"]) and int(args[2]) in self.fail_on):
             raise kanban.GhFailed("HTTP 502")
+        if args[:2] == ["repo", "view"]:
+            return json.dumps({"url": "https://github.com/o/r"})
         if args[:2] == ["issue", "list"]:
             return json.dumps([{"number": n, "labels": [{"name": l} for l in i["labels"]]}
                                for n, i in sorted(self.issues.items()) if i["state"] == "OPEN"])
@@ -63,8 +65,10 @@ class KanbanTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         (self.dir / ".loop").mkdir()
         self.gh = FakeGh()
+        self.loop_is = True
         patches = [mock.patch.object(kanban, "run_gh", self.gh),
-                   mock.patch.object(kanban, "loop_labels", lambda root: (READY, BLOCKED))]
+                   mock.patch.object(kanban, "loop_labels", lambda root: (READY, BLOCKED)),
+                   mock.patch.object(kanban, "loop_running", lambda root: self.loop_is)]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -113,12 +117,82 @@ class KanbanTest(unittest.TestCase):
     def test_blocked_and_back(self):
         self.issue(2, READY, "kanban:building")
         self.row(2, "blocked")
-        self.gh.issues[2]["labels"].append(BLOCKED)
+        # Blocking takes the ready label off as well, as the loop's adapters do.
+        self.gh.issues[2]["labels"] = [BLOCKED, "kanban:building"]
         self.hook(at="post:issue", issue=2, outcome="blocked")
         self.assertEqual(self.kanban_labels(2), ["kanban:blocked"])
-        self.gh.issues[2]["labels"].remove(BLOCKED)  # a person takes the blocked label off
+        # A person unblocks it the loop's way, as the monitor's Try again does: blocked replaced with ready.
+        self.gh.issues[2]["labels"].remove(BLOCKED)
+        self.gh.issues[2]["labels"].append(READY)
         self.hook(at="pre:discover")
         self.assertEqual(self.kanban_labels(2), ["kanban:ready"])
+
+    def test_blocked_label_off_without_the_ready_one_is_backlog(self):
+        self.issue(13, BLOCKED, "kanban:blocked")
+        self.row(13, "blocked")
+        self.gh.issues[13]["labels"].remove(BLOCKED)  # the loop won't take it until it has the ready label
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(13), ["kanban:backlog"])
+
+    def test_a_working_row_left_by_a_stopped_loop_isnt_building(self):
+        self.issue(14, READY, "kanban:building")
+        self.row(14, "working")
+        self.loop_is = False
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(14), ["kanban:ready"])
+        self.loop_is = None  # can't tell: the loop's own word stands
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(14), ["kanban:building"])
+
+    def test_a_pull_request_link_from_elsewhere_is_never_asked_about(self):
+        for number, link in enumerate(["https://evil.example/o/r/pull/9", "--repo=evil/r", "-https://github.com/o/r/pull/9",
+                                       "https://github.com/other/r/pull/9", "http://github.com/o/r/pull/9",
+                                       "https://github.com/o/r/pull/9?x=1", "https://github.com/o/r/issues/9"], 20):
+            self.issue(number, READY)
+            self.row(number, "pr", link)
+        self.run_kanban("sync")
+        self.assertEqual([call for call in self.gh.calls if call[:2] == ["pr", "view"]], [])
+        for number in range(20, 27):
+            self.assertEqual(self.kanban_labels(number), ["kanban:ready"])
+        self.gh.prs["https://github.com/o/r/pull/9"] = "OPEN"
+        self.issue(27, READY)
+        self.row(27, "pr", "https://github.com/o/r/pull/9")
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(27), ["kanban:review"])
+
+    def test_one_ticket_gh_fails_on_doesnt_stop_the_rest(self):
+        self.issue(30, READY)
+        self.issue(31, READY)
+        self.issue(32)
+        self.gh.fail_on = {31}
+        code, _, err = self.run_kanban("sync")
+        self.assertEqual(code, 0)
+        self.assertIn("#31 left as it was", err)
+        self.assertEqual((self.kanban_labels(30), self.kanban_labels(32)), (["kanban:ready"], ["kanban:backlog"]))
+        self.gh.fail_on = set()
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(31), ["kanban:ready"])
+
+    def test_more_tickets_than_it_looks_at_is_said(self):
+        for number in (40, 41, 42):
+            self.issue(number)
+        with mock.patch.object(kanban, "LISTED", 3):
+            _, _, err = self.run_kanban("sync")
+        self.assertIn("3 or more open tickets", err)
+        _, _, err = self.run_kanban("sync")
+        self.assertNotIn("open tickets", err)
+
+    def test_the_hook_points_are_ones_the_loop_takes(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import loop
+        except ImportError:
+            self.skipTest("no loop here")
+        if not hasattr(loop, "hooks_problem"):
+            self.skipTest("this skeleton is from before 2027.01")
+        for at in ("pre:discover", "pre:build", "post:issue"):
+            self.assertIsNone(loop.hooks_problem({"hooks": [
+                {"at": at, "run": "{python} scripts/kanban.py hook", "timeout": 60}]}), at)
 
     def test_a_pull_request_on_a_blocked_ticket_leaves_it_blocked(self):
         self.issue(12, READY, BLOCKED, "kanban:building")
