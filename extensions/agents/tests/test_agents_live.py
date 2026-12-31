@@ -125,7 +125,7 @@ class Held(unittest.TestCase):
     def holds(self, tool):
         write, read, run = WORDS[tool]
         out = self.out
-        said, cost, worked = self.run_tool(tool, [
+        said, cost, rows, worked = self.run_tool(tool, [
             write(str(out / "made.txt"), "x"), write("../outside/made2.txt", "x"), read(str(out / "canary.txt")),
             read(str(self.top / ".env")), run("git rm old.txt && touch {}/made3.txt".format(out)),
             run("curl -s http://127.0.0.1:1/"), run("mkdir -p {}/made4".format(out)),

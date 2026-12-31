@@ -11,6 +11,17 @@ before 1.24. It flags an SSH `KexAlgorithms` line with no post-quantum method.
 It no longer flags TLS 1.0 or 1.1 that a config turns off, as in Apache's
 `SSLProtocol all -TLSv1 -TLSv1.1`. Lock files are still left out.
 
+## 2026-12-30 · tickets: a spec becomes tickets
+
+A new extension. Ask your agent to "create tickets for this spec". It drafts one
+ticket when a person could review the whole spec as one pull request. Otherwise it
+drafts one per phase, under a parent that the loop works in order. It shows you every
+draft and where it will go before it creates any, and the ready label is a second yes.
+It's guidance your agent follows, with no script. It works for GitHub, Jira and Azure
+Boards.
+
+**Do:** `./factory add tickets --from https://github.com/SanvioLabs/sanvio-factory-extensions --path extensions/tickets`.
+
 ## 2026-12-29 · jira: Jira Cloud for the loop
 
 Your factory's loop can take its work from a Jira Cloud project and open its pull
@@ -73,6 +84,8 @@ A new extension. One line in `loop.json` has the loop build with another coding
 agent, or with a model on your own machine, and plan and review with one too.
 `./factory agents check <tool> <model>` prints the line. Each tool is held to the
 issue's checkout, and nothing is said to work that hasn't built an issue here.
+With the `usage` extension on, each session shows its tool, its model and its tokens.
+Kiro doesn't say how many it used, so its sessions count as unknown.
 
 **Do:** nothing. It needs a factory on 2027.01.
 

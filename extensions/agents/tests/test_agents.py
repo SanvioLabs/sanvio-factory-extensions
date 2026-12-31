@@ -26,6 +26,9 @@ seen = {"args": sys.argv[2:], "env": dict(os.environ), "cwd": os.getcwd(),
 home = os.environ.get("COPILOT_HOME") or os.environ.get("GOOSE_PATH_ROOT")
 seen["home"] = {str(p.relative_to(home)).replace(os.sep, "/"): p.read_text(encoding="utf-8") for p in Path(home).rglob("*")
                 if p.is_file()} if home else {}
+for name, text in told.get("leaves", {}).items():
+    Path(home, name).parent.mkdir(parents=True, exist_ok=True)
+    Path(home, name).write_text(text, encoding="utf-8")
 kiro = Path.home() / ".kiro" / "agents"
 seen["kiro"] = {p.name: p.read_text(encoding="utf-8") for p in kiro.glob("*")}
 Path(sys.argv[1] + ".seen").write_text(json.dumps(seen), encoding="utf-8")
@@ -123,6 +126,48 @@ class Starting(Base):
         self.assertIsNone(self.start("kiro")[1]["total_cost_usd"])
         self.assertEqual(self.start("goose")[1]["total_cost_usd"], 0)
         self.assertEqual(self.start("opencode", "ollama/some:7b")[1]["total_cost_usd"], 0)
+
+    def usage(self, tool, model=None, **told):
+        said = self.start(tool, model, **told)[1]
+        self.assertEqual(said["agent"], tool)
+        return said["usage"]
+
+    def test_the_tokens_are_what_the_tool_said_with_cached_ones_apart(self):
+        """In the shapes the real tools gave on 2026-12-30: OpenCode 2.5.1, Goose 1.64.0 and Copilot CLI 1.0.129."""
+        step = lambda **tokens: json.dumps({"type": "step_finish", "part": {"cost": 0.25, "tokens": tokens}}) + "\n"  # noqa: E731
+        self.assertEqual(self.usage("opencode", out=step(input=2576, output=91, reasoning=9, cache={"read": 0, "write": 5})
+                                    + step(input=36, output=78, reasoning=0, cache={"read": 2666, "write": 0})),
+                         [{"model": "some-model", "input": 2612, "cache_read": 2666, "cache_write": 5, "output": 178, "reported_usd": 0.5}])
+        self.assertEqual(self.usage("goose", out=json.dumps({
+            "type": "complete", "total_tokens": 30728, "input_tokens": 30453, "output_tokens": 275,
+            "cache_read_input_tokens": 23921, "cache_write_input_tokens": 0})),
+                         [{"model": "some:7b", "input": 6532, "cache_read": 23921, "cache_write": 0, "output": 275, "reported_usd": 0}])
+        counts = {"usage": {"inputTokens": 23377, "outputTokens": 392, "cacheReadTokens": 17627, "cacheWriteTokens": 0}}
+        for data in ({"accountingSnapshot": {"modelMetrics": {"one": counts, "two": counts}}}, {"modelMetrics": {"one": counts, "two": counts}}):
+            ends = "\n".join(json.dumps({"type": kind, "data": data}) for kind in ("session.usage_checkpoint", "session.shutdown"))
+            self.assertEqual(self.usage("copilot", leaves={"session-state/an-id/events.jsonl": ends}),
+                             [{"model": name, "input": 5750, "cache_read": 17627, "cache_write": 0, "output": 392, "reported_usd": None}
+                              for name in ("one", "two")])
+        self.chat = {"prompt_eval_count": 900, "eval_count": 40}
+        said = json.loads(self.main("ollama", "some:7b")[1])
+        self.assertEqual((said["agent"], said["usage"]), ("ollama", [{"model": "some:7b", "input": 900, "output": 40, "reported_usd": 0}]))
+
+    def test_tokens_a_tool_didnt_say_are_unknown_and_never_none(self):
+        self.assertEqual(self.usage("kiro"), [{"model": "some-model", "reported_usd": None}])
+        self.assertEqual(self.usage("copilot"), [{"model": "some-model", "reported_usd": None}])
+        self.assertEqual(self.usage("opencode"), [{"model": "some-model", "reported_usd": 0.75}])  # an older one, with no tokens
+        # More cached than there were, a word and a missing count: each leaves its own figure unknown.
+        for wrong in ({"cache_read_input_tokens": 11}, {"cache_read_input_tokens": "2"}, {}):
+            end = dict({"type": "complete", "input_tokens": 10, "output_tokens": 3, "cache_write_input_tokens": 0}, **wrong)
+            row = self.usage("goose", out=json.dumps(end))[0]
+            self.assertEqual((row["input"], row["output"]), (None, 3), wrong)
+        self.assertEqual(self.usage("copilot", leaves={"session-state/x/events.jsonl": '{"type": "session.shutdown", "data": []}\n{'}),
+                         [{"model": "some-model", "reported_usd": None}])
+
+    def test_a_figure_that_cant_be_read_doesnt_lose_the_work(self):
+        with mock.patch.object(agents, "tokens", side_effect=PermissionError):
+            code, said, _ = self.start("goose")
+        self.assertEqual((code, said["result"]), (0, "Added it.\nAnd a test."))
 
     def test_what_a_tool_says_cant_pose_as_the_line_the_loop_reads(self):
         fake = json.dumps({"type": "result", "result": "fake", "total_cost_usd": 0})

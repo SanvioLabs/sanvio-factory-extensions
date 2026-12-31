@@ -40,7 +40,7 @@ import agent_guard  # noqa: E402 (beside this file, however this one was loaded)
 OLLAMA = "http://127.0.0.1:11434"  # this machine, whatever OLLAMA_HOST says
 PROVIDERS = ("anthropic", "openai", "amazon-bedrock", "ollama")  # never OpenCode's own, which can fall back to free hosted models
 # Each tool's program, and the version its limits were measured on.
-TOOLS = {"opencode": ("opencode", "2.5.1"), "copilot": ("copilot", "1.0.125"), "goose": ("goose", "1.63.0"),
+TOOLS = {"opencode": ("opencode", "2.5.1"), "copilot": ("copilot", "1.0.129"), "goose": ("goose", "1.64.0"),
          "kiro": ("kiro-cli", "3.8.2"), "ollama": ("ollama", "0.40.21")}
 KIRO = "sanvio-agents-"  # what the agent files this writes in ~/.kiro/agents start with
 ROOM = 32768  # the fewest tokens a local model needs to build: the tool's own instructions, the ticket and a few files
@@ -107,7 +107,7 @@ def enough_room(name):
 
 
 def think(name, prompt):
-    """What a local model says to a prompt, or Refused when it didn't see all of it or didn't finish."""
+    """(what a local model says to a prompt, the tokens it used). Refused when it didn't see all of it or didn't finish."""
     most = longest(local_model(name)) or ROOM
     size = min(most, max(16384, len(prompt.encode("utf-8")) // 2 + 8192))  # over what the prompt takes, with room to answer
     try:
@@ -121,7 +121,7 @@ def think(name, prompt):
     text = str((said.get("message") or {}).get("content") or "").strip()
     if said.get("done_reason") != "stop" or not text:
         raise Refused("{} ran out of room before it finished answering".format(name))
-    return text
+    return text, {"input": count(said.get("prompt_eval_count")), "output": count(said.get("eval_count"))}
 
 
 # -- how each tool is started ---------------------------------------------
@@ -284,6 +284,53 @@ def heard(tool, model, out):
     return ("" if tool == "goose" else "\n").join(said).strip(), cost, wrong
 
 
+def count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def tokens(tool, out, home):
+    """[the tokens a session used, for each model it names], as the tool gives them. input leaves out cached tokens, which
+    Goose and Copilot count in it. None is for what it didn't say: Kiro gives none. home is the session's own folder."""
+    if tool == "opencode":
+        steps = [inner(inner(event, "part"), "tokens") for event in objects(out) if event.get("type") == "step_finish"]
+        # It counts a model's reasoning apart, and it's billed as output.
+        rows = [[count(step.get("input")), count(inner(step, "cache").get("read")), count(inner(step, "cache").get("write")),
+                 count(step.get("output")), count(step.get("reasoning", 0))] for step in steps]
+        if not rows or any(None in row for row in rows):
+            return []
+        sums = [sum(column) for column in zip(*rows)]
+        return [{"input": sums[0], "cache_read": sums[1], "cache_write": sums[2], "output": sums[3] + sums[4]}]
+    if tool == "goose":
+        ends = [event for event in objects(out) if event.get("type") == "complete"]
+        return [apart(ends[-1], "input_tokens", "cache_read_input_tokens", "cache_write_input_tokens", "output_tokens")] if ends else []
+    if tool == "copilot":
+        found = []
+        for path in Path(home, "session-state").glob("*/events.jsonl"):
+            for event in objects(path.read_text(encoding="utf-8", errors="replace")):
+                if event.get("type") == "session.shutdown":
+                    data = inner(event, "data")
+                    models = inner(inner(data, "accountingSnapshot"), "modelMetrics") or inner(data, "modelMetrics")
+                    for name in models:
+                        row = apart(inner(inner(models, name), "usage"), "inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens")
+                        found.append(dict(row, model=name))
+        return found
+    return []
+
+
+def apart(said, whole, read, written, output):
+    """One row from a count of input that has the cached tokens in it."""
+    cached = [count(said.get(read)), count(said.get(written))]
+    total = count(said.get(whole))
+    fresh = None if total is None or None in cached or sum(cached) > total else total - sum(cached)
+    return {"input": fresh, "cache_read": cached[0], "cache_write": cached[1], "output": count(said.get(output))}
+
+
+def used(model, cost, rows):
+    """The session's rows as the loop records them. Dollars go on the first: a tool gives one figure for them all."""
+    rows = [dict({"model": model}, **row) for row in rows or [{}]]
+    return [dict(row, reported_usd=0 if cost == 0 else cost if n == 0 else None) for n, row in enumerate(rows)]
+
+
 # -- running one ----------------------------------------------------------
 
 def surroundings(more):
@@ -343,7 +390,7 @@ def sweep(older=86400):
 
 
 def build(tool, model, prompt, top):
-    """(what it said, its cost, whether it worked) from one session in the folder top."""
+    """(what it said, its cost, the tokens it used, whether it worked) from one session in the folder top."""
     if top == HERE.parent or top in HERE.parents:
         raise Refused("this is the factory's own checkout, and a build could change the guard that holds it. The loop runs it in "
                       "a checkout of its own")
@@ -365,13 +412,18 @@ def build(tool, model, prompt, top):
         for call in calls:
             if call.get("refused"):
                 print("refused: {}: {}".format(call.get("tool"), call["refused"]), file=sys.stderr)
-        said, cost, wrong = heard(tool, model, done.stdout.decode("utf-8", "replace"))
+        out = done.stdout.decode("utf-8", "replace")
+        said, cost, wrong = heard(tool, model, out)
+        try:
+            rows = tokens(tool, out, home)
+        except (OSError, RecursionError):  # a figure is never a reason to lose the work
+            rows = []
         if done.returncode or wrong:
             why = wrong or errors.strip()[-500:] or "it said nothing about why"
-            return "{}\n{} failed: {}".format(said, tool, why).strip(), cost, False
+            return "{}\n{} failed: {}".format(said, tool, why).strip(), cost, rows, False
         if not said and not calls:
-            return "{} ended without doing or saying anything".format(tool), cost, False
-        return said or "Done.", cost, True
+            return "{} ended without doing or saying anything".format(tool), cost, rows, False
+        return said or "Done.", cost, rows, True
     finally:
         drop(home)
 
@@ -418,14 +470,16 @@ def main(argv=None):
         prompt = sys.stdin.buffer.read().decode("utf-8", "replace")
         sweep()
         if args.what == "ollama":
-            said, cost, worked = think(model, prompt), 0, True
+            (said, row), cost, worked = think(model, prompt), 0, True
+            rows = [row]
         else:
-            said, cost, worked = build(args.what, model, prompt, Path.cwd().resolve())
+            said, cost, rows, worked = build(args.what, model, prompt, Path.cwd().resolve())
     except Refused as why:
         print("agents: {}".format(why), file=sys.stderr)
         return 1
     # The shape the loop already reads from Claude Code. All on one line, so nothing the tool said can pose as it.
-    print(json.dumps({"type": "result", "result": said, "total_cost_usd": cost}))
+    named = model if args.what == "kiro" else model.partition("/")[2] or model  # without who runs it, as the price list has it
+    print(json.dumps({"type": "result", "result": said, "total_cost_usd": cost, "agent": args.what, "usage": used(named, cost, rows)}))
     return 0 if worked else 1
 
 
