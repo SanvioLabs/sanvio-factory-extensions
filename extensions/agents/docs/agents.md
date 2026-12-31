@@ -118,6 +118,14 @@ still planning and reviewing. The first three ran side by side, so their times a
 | Goose | 1.63.0 | `qwen3.6:35b-coding` on the same Mac | A pull request in 280 seconds, on the first round |
 | Copilot CLI | 1.0.125 | `qwen3.6:35b-coding` on the same Mac | A pull request in 54 seconds, on the first round |
 
+On 2026-12-30, two newer versions, on much the same ticket in that repo, with
+`qwen3.6:35b-coding` doing everything. They ran side by side:
+
+| Tool | Version | What happened |
+|---|---|---|
+| Goose | 1.64.0 | A pull request in 157 seconds, on the first round |
+| Copilot CLI | 1.0.129 | A pull request in 201 seconds, on the first round. It also added a small README nobody asked for |
+
 We checked every price up to 3,000 cents at every whole percentage, and each change was
 right.
 
@@ -133,8 +141,13 @@ and Linux or Windows with the real tools.
 ## What it costs
 
 A model on your machine counts as $0. OpenCode says what a hosted model cost, and
-the loop counts it. Copilot and Kiro don't say in dollars, so `max_issue_cost_usd`
-can't see them.
+the loop counts it. Copilot says how many tokens it used and not what they cost: with the
+`usage` extension and `"cost": "usage"` in `loop.json`, `max_issue_cost_usd` counts an
+estimate, if the model has a price: `./factory usage prices` says which of yours don't.
+Kiro says neither, so the limit can't see it.
+
+`./factory usage` shows each session by its tool and model, with its tokens where the
+tool gives them.
 
 ## After you update a tool
 
