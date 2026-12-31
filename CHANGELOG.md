@@ -75,6 +75,8 @@ A new extension. One line in `loop.json` has the loop build with another coding
 agent, or with a model on your own machine, and plan and review with one too.
 `./factory agents check <tool> <model>` prints the line. Each tool is held to the
 issue's checkout, and nothing is said to work that hasn't built an issue here.
+With the `usage` extension on, each session shows its tool, its model and its tokens.
+Kiro doesn't say how many it used, so its sessions count as unknown.
 
 **Do:** nothing. It needs a factory on 2027.01.
 
