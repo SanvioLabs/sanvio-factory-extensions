@@ -35,6 +35,11 @@ It writes three files to `.sanvio/pqc/app/`, which git ignores:
 
 Treat all three as sensitive. They list your weak points.
 
+Besides code and config, the scan reads `requirements.txt`, `pyproject.toml`,
+`package.json`, `Cargo.toml` and `go.mod` against a fixed list of packages that
+bring weak or early cryptography, and SSH key exchange in `sshd_config` and
+`ssh_config`.
+
 ## What the priorities mean
 
 | Priority | Means |
@@ -66,7 +71,8 @@ To accept one line, say why on that line: `# pqc: ignore checksum only`.
 - **Outside the repo:** where TLS ends, your certificates, VPNs, hardware key
   stores, cloud defaults, and other companies' services. For many teams that's
   most of it.
-- **Inside libraries,** and algorithms chosen at run time.
+- **Inside libraries** that aren't on that list, lock files, and algorithms
+  chosen at run time.
 - **Languages without patterns.** It has them for Python, JavaScript,
   TypeScript, Java, Kotlin, Scala, Go, .NET, C, C++, Rust, Ruby, PHP, Terraform,
   shell and common config files. In others it finds only keys, token

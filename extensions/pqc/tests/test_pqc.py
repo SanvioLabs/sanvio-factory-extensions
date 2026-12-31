@@ -114,9 +114,73 @@ class Finding(Repo):
         self.assertEqual(self.found("tests/test_a.py", "hashlib.md5(x)\nX25519PrivateKey.generate()"),
                          [("MD5", "low"), ("X25519", "low")])
 
+    def test_tls_a_config_turns_off_is_not_a_finding(self):
+        self.assertEqual(self.found("ssl.conf", "SSLProtocol all -TLSv1 -TLSv1.1"), [])
+        self.assertEqual(self.found("nginx.conf", "ssl_protocols TLSv1 TLSv1.1 TLSv1.2;"), [("TLS 1.0/1.1", "urgent")])
+
+    def test_ssh_key_exchange(self):
+        text = "Port 22\nKexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org\n"
+        self.assertEqual(self.found("etc/ssh/sshd_config", text), [("Classical-only key exchange", "high")])
+        self.assertEqual([i["line"] for i in pqc.find("etc/ssh/sshd_config", text)[0]], [2])
+        hybrid = self.found("ssh_config", "Host *\n  KexAlgorithms mlkem768x25519-sha256,curve25519-sha256")
+        self.assertNotIn("Classical-only key exchange", [name for name, _ in hybrid])
+        self.assertEqual(self.found("sshd_config", "# KexAlgorithms curve25519-sha256"), [])
+
     def test_ignore_needs_a_reason(self):
         self.assertEqual(pqc.find("a.py", "hashlib.md5(x)  # pqc: ignore cache key"), ([], 1))
         self.assertEqual(len(pqc.find("a.py", "hashlib.md5(x)  # pqc: ignore")[0]), 1)
+
+
+class Dependencies(Repo):
+    def test_each_manifest(self):
+        kyber = ("Kyber (before FIPS 203)", "medium")
+        for name, text, want in (
+            ("requirements.txt", "requests==2.31\nPyCrypto>=2.6  # old\n", [("Abandoned library", "urgent")]),
+            ("requirements.txt", "kyber_py==0.1\n", [kyber]),
+            ("pyproject.toml", '[project]\nname = "app"\ndependencies = [\n  "httpx",\n  "pycrypto>=2.6",\n]\n',
+             [("Abandoned library", "urgent")]),
+            ("pyproject.toml", '[project.optional-dependencies]\npq = ["kyber-py"]\n', [kyber]),
+            ("package.json", '{\n  "name": "app",\n  "dependencies": {\n    "node-rsa": "^1.1.1"\n  }\n}',
+             [("RSA", "high")]),
+            ("package.json", '{"devDependencies": {"crystals-kyber": "1.0.0"}}', [kyber]),
+            ("Cargo.toml", '[package]\nname = "app"\n\n[dependencies]\nx25519-dalek = "2"\n', [("X25519", "high")]),
+            ("Cargo.toml", '[dependencies.x25519-dalek]\nversion = "2"\n', [("X25519", "high")]),
+            ("go.mod", "module example.com/app\n\ngo 1.23\n", [(pqc.GO_HYBRID, "medium")]),
+            ("go.mod", "module example.com/app\n\ngo 1.24\n", []),
+        ):
+            with self.subTest(name=name, text=text):
+                self.assertEqual(self.found(name, text), want)
+                self.assertEqual({i["source"] for i in pqc.find(name, text)[0]}, {"dependency"} if want else set())
+
+    def test_the_line_is_where_it_is_declared(self):
+        text = '{\n  "name": "app",\n  "dependencies": {\n    "left-pad": "1",\n    "node-rsa": "^1.1.1"\n  }\n}'
+        self.assertEqual([i["line"] for i in pqc.find("package.json", text)[0]], [5])
+        self.assertEqual([i["line"] for i in pqc.find("go.mod", "module a\n\ngo 1.21\n")[0]], [3])
+
+    def test_only_declared_names_count(self):
+        text = '{"name": "app", "description": "A ring buffer, and node-jose for node-rsa users", "dependencies": {}}'
+        self.assertEqual(self.found("package.json", text), [])
+        self.assertEqual(self.found("pyproject.toml", '[tool.x]\ndependencies = ["pycrypto"]\n'), [])
+        self.assertEqual(self.found("Cargo.toml", '[package]\nx25519-dalek = "2"\n'), [])
+        self.assertEqual(self.found("requirements.txt", "# pycrypto\n-r base.txt\n"), [])
+
+    def test_every_package_names_a_known_algorithm(self):
+        self.assertLessEqual(set(pqc.DEPENDENCIES.values()) | {pqc.GO_HYBRID}, set(pqc.ALGORITHMS))
+
+    def test_a_dependency_reaches_every_output_and_the_gate(self):
+        self.run_it("baseline", str(self.root))
+        self.write("requirements.txt", "pycrypto==2.6.1\n")
+        out = self.root.parent / "out"
+        self.assertEqual(self.run_it("scan", str(self.root), "--out", str(out))[0], 0)
+        self.assertIn("| Abandoned library | library | `requirements.txt:1` |",
+                      (out / "report.md").read_text(encoding="utf-8"))
+        item, = json.loads((out / "findings.json").read_text(encoding="utf-8"))["findings"]
+        self.assertEqual((item["source"], item["priority"]), ("dependency", "urgent"))
+        part, = json.loads((out / "cbom.json").read_text(encoding="utf-8"))["components"]
+        self.assertEqual(part["evidence"]["occurrences"], [{"location": "requirements.txt", "line": 1}])
+        code, said = self.run_it("gate", str(self.root))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL requirements.txt: 1 Abandoned library, 0 accepted (line 1)", said)
 
 
 class Scanning(Repo):

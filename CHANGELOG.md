@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-30 · pqc: dependencies and SSH key exchange
+
+`pqc scan` now reads `requirements.txt`, `pyproject.toml`, `package.json`,
+`Cargo.toml` and `go.mod`, and flags a fixed list of packages: `pycrypto`,
+`node-rsa`, `x25519-dalek`, `crystals-kyber` and `kyber-py`, and a Go version
+before 1.24. It flags an SSH `KexAlgorithms` line with no post-quantum method.
+It no longer flags TLS 1.0 or 1.1 that a config turns off, as in Apache's
+`SSLProtocol all -TLSv1 -TLSv1.1`. Lock files are still left out.
+
 ## 2026-12-30 · tickets: a spec becomes tickets
 
 A new extension. Ask your agent to "create tickets for this spec". It drafts one
