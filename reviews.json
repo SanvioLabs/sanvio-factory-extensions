@@ -175,7 +175,7 @@
       "author": "Sanvio Labs",
       "category": "What your factory can do",
       "repo": "SanvioLabs/sanvio-factory",
-      "folder": "workflows"
+      "folder": "extensions/workflows"
     }
   ]
 }

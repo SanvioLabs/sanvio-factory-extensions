@@ -74,14 +74,20 @@ jobs:
       NOTES: ${{ github.event.pull_request.body }}
       MERGED: ${{ github.event.pull_request.merge_commit_sha }}
     steps:
-      - name: Tag it and publish the notes
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+      - name: Tag it and publish the notes, with a file for each extension
         run: |
           version="${BRANCH#*/}"
           if ! [[ $version =~ ^20[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ ]]; then
             echo "::error::$BRANCH merged to main, but $version isn't a version such as 2027.01 or 2027.01.1, so nothing was tagged."; exit 1
           fi
-          printf '%s' "$NOTES" | python3 -c 'import re, sys; print(re.sub(r"<!--.*?-->\s*", "", sys.stdin.read(), flags=re.S))' > notes.md
-          gh release create "$version" --target "$MERGED" --title "$version" --notes-file notes.md
+          printf '%s' "$NOTES" | python3 -c 'import re, sys; print(re.sub(r"<!--.*?-->\s*", "", sys.stdin.read(), flags=re.S))' > "$RUNNER_TEMP/notes.md"
+          # ./factory add reads these, and GitHub counts each one's downloads
+          python3 .github/release.py files "$MERGED" "$RUNNER_TEMP/files"
+          gh release create "$version" --target "$MERGED" --title "$version" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/files/*.json
       - name: Bring main back into staging
         # So a fix made on the release or hotfix branch reaches staging, and the next release merges cleanly.
         run: |

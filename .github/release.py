@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""The monthly release's dates and draft notes. .github/workflows/release.yml runs it; nothing else does.
+"""The monthly release's dates, draft notes and files. .github/workflows/release.yml runs it; nothing else does.
 
     python3 .github/release.py version             print the version to cut today, or nothing
     python3 .github/release.py notes OLD NEW       draft the notes: NEW's changelog entries that OLD lacks
+    python3 .github/release.py files COMMIT FOLDER write <name>.json into FOLDER for each extension, at COMMIT
 """
 import datetime
+import json
 import re
 import sys
 from pathlib import Path
 
+REPO = "https://github.com/SanvioLabs/sanvio-factory-extensions"
+EXTENSIONS = Path(__file__).resolve().parent.parent / "extensions"
 LIMIT = 60000  # GitHub refuses a pull request body over 65,536 characters
 HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2})(?::| ·) *(.+)$")
 INTRO = ("<!-- A draft. Write two or three sentences here on what this release means for someone who uses it, and "
@@ -69,11 +73,32 @@ def notes(old, new):
     return draft[:LIMIT].rsplit("\n", 1)[0] + "\n"
 
 
+def files(commit, folder, extensions=EXTENSIONS):
+    """Write one <name>.json per extension into folder: its name, repo, path and commit. Stops, writing nothing, on a
+    commit that isn't 40 hex characters or on an extension.json whose name isn't its folder's."""
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        sys.exit("files: the commit must be 40 hex characters, not {!r}".format(commit))
+    found = {}
+    for path in sorted(Path(extensions).iterdir()):
+        if not path.is_dir():
+            continue
+        name = json.loads((path / "extension.json").read_text(encoding="utf-8")).get("name")
+        if name != path.name:
+            sys.exit("files: extensions/{}/extension.json names {!r}, not {!r}".format(path.name, name, path.name))
+        found[name] = {"name": name, "repo": REPO, "path": "extensions/" + name, "commit": commit}
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, record in found.items():
+        (folder / (name + ".json")).write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+
+
 def main(argv):
     if argv == ["version"]:
         print(version(datetime.datetime.now(datetime.timezone.utc).date()))
     elif len(argv) == 3 and argv[0] == "notes":
         print(notes(*(Path(path).read_text(encoding="utf-8") for path in argv[1:])), end="")
+    elif len(argv) == 3 and argv[0] == "files":
+        files(argv[1], argv[2])
     else:
         sys.exit(__doc__)
 
