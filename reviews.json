@@ -1,0 +1,181 @@
+{
+  "categories": [
+    "Where your factory works",
+    "What your factory can do",
+    "Checks and reviews",
+    "See what it's doing"
+  ],
+  "entries": [
+    {
+      "name": "agents",
+      "title": "Agents",
+      "summary": "Have the loop build with OpenCode, Goose, GitHub Copilot CLI or Kiro, and plan and review with a model on your own machine, each held to its checkout",
+      "author": "Sanvio Labs",
+      "category": "Where your factory works",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/agents"
+    },
+    {
+      "name": "aws-code-review",
+      "title": "AWS code review",
+      "summary": "Keep the AWS Security Agent and AWS DevOps Agent on your factory's rules, and have the Security Agent scan each change before its pull request opens",
+      "author": "Sanvio Labs",
+      "category": "Checks and reviews",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/aws-code-review"
+    },
+    {
+      "name": "aws-well-architected-review",
+      "title": "AWS Well-Architected review",
+      "summary": "Review a system on AWS against the Well-Architected Framework's questions: what the code shows, what the team says, a source for every answer, and up to five draft tickets",
+      "author": "Sanvio Labs",
+      "category": "Checks and reviews",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/aws-well-architected-review"
+    },
+    {
+      "name": "azure-devops",
+      "title": "Azure DevOps",
+      "summary": "Azure Boards as the loop's tracker and Azure Repos as its code host, signed in through az with your organisation's own Microsoft Entra ID",
+      "author": "Sanvio Labs",
+      "category": "Where your factory works",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/azure-devops"
+    },
+    {
+      "name": "discovery",
+      "title": "Discovery",
+      "summary": "A discovery session that shows a team where the factory could help: reads their repo and wiki, asks ten questions, and writes a sourced report with draft tickets",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/discovery"
+    },
+    {
+      "name": "evals",
+      "title": "Evals",
+      "summary": "Test the loop's reviewer on changes whose right answer is known, and compare two models or before and after a change",
+      "author": "Sanvio Labs",
+      "category": "Checks and reviews",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/evals"
+    },
+    {
+      "name": "findings",
+      "title": "Findings",
+      "summary": "Work down a scanner's report: pick what's real, draft a few tickets for the loop, and scan again before a fix's pull request opens",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/findings"
+    },
+    {
+      "name": "jira",
+      "title": "Jira",
+      "summary": "Jira Cloud as the loop's tracker, with your code on GitHub: labels queue a ticket, epics are worked child by child, and the loop never changes a ticket's status",
+      "author": "Sanvio Labs",
+      "category": "Where your factory works",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/jira"
+    },
+    {
+      "name": "kanban",
+      "title": "Kanban labels",
+      "summary": "Keep one kanban:<column> label on each ticket, Backlog, Ready, Building, Blocked, Review or Done, so a board in your tracker shows where the loop has it",
+      "author": "Sanvio Labs",
+      "category": "See what it's doing",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/kanban"
+    },
+    {
+      "name": "monitor",
+      "title": "Monitor",
+      "summary": "A page on your own machine that shows what the loop is doing and what waits on you, and puts issues on the loop, starts it and stops it when you say yes",
+      "author": "Sanvio Labs",
+      "category": "See what it's doing",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/monitor"
+    },
+    {
+      "name": "open-factory",
+      "title": "Open Factory",
+      "summary": "Write your factory out in the Open Factory Spec's format, or read a factory in from it",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/open-factory"
+    },
+    {
+      "name": "pqc",
+      "title": "Post-quantum cryptography",
+      "summary": "Review a repo's cryptography for what a quantum computer would break: an inventory, a ranked review with draft tickets, and a gate on new weak cryptography",
+      "author": "Sanvio Labs",
+      "category": "Checks and reviews",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/pqc"
+    },
+    {
+      "name": "projects",
+      "title": "Projects",
+      "summary": "Run the loop on each code repo cloned under projects/, with the factory's rules in every prompt and each project's state kept in the factory",
+      "author": "Sanvio Labs",
+      "category": "Where your factory works",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/projects"
+    },
+    {
+      "name": "review-replies",
+      "title": "Review replies",
+      "summary": "Answer review comments on the loop's pull requests: an agent makes the change and drafts each reply, your tests and a second agent check them, and you send",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/review-replies"
+    },
+    {
+      "name": "security-review",
+      "title": "Security review",
+      "summary": "Have a second reviewer read each change the way an attacker would, before its pull request opens, and send what it finds back to be fixed",
+      "author": "Sanvio Labs",
+      "category": "Checks and reviews",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/security-review"
+    },
+    {
+      "name": "tickets",
+      "title": "Tickets",
+      "summary": "Ask your agent for a ticket from a rough idea, or for tickets for a spec: it drafts one, or one per phase under a parent the loop works in order, asks what it can't tell, and shows you before it creates any",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/tickets"
+    },
+    {
+      "name": "usage",
+      "title": "Usage",
+      "summary": "See what the loop's agents and your own sessions used and about what it cost: by issue, step, agent, model, repo or day",
+      "author": "Sanvio Labs",
+      "category": "See what it's doing",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/usage"
+    },
+    {
+      "name": "voice",
+      "title": "Voice",
+      "summary": "Talk to the factory: a local page that listens, answers out loud, says when an issue ends, and starts or stops the loop",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory-extensions",
+      "folder": "extensions/voice"
+    },
+    {
+      "name": "workflows",
+      "title": "Workflows",
+      "summary": "The skeleton's other extension, kept in Sanvio Factory beside the files it installs",
+      "author": "Sanvio Labs",
+      "category": "What your factory can do",
+      "repo": "SanvioLabs/sanvio-factory",
+      "folder": "workflows"
+    }
+  ]
+}
