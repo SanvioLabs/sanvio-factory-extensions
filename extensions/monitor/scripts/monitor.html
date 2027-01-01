@@ -70,13 +70,26 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 #said{background:var(--ink);color:var(--bg);padding:12px max(2.5vw,16px)}
 #said:empty,#did:empty{display:none}
 #did{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:12px 18px;width:max-content;max-width:calc(100vw - 32px)}
+.top{display:flex;flex-wrap:wrap;gap:10px 20px;justify-content:space-between;align-items:center}
+#sum{font-size:21px;line-height:1.35;margin-top:12px;overflow-wrap:anywhere}
+#sum b{font-weight:700}#sum .you{background:var(--youlane);border-bottom:3px solid var(--you);padding:1px 6px}
+/* The tour. Which stop it's on is on the body, so a redrawn board keeps its place. */
+.lane,#sum,#loops,.bar{transition:opacity .4s}
+[data-tour] .lane,[data-tour] #sum,[data-tour] #loops,[data-tour] .bar{opacity:.22}
+[data-tour=sum] #sum,[data-tour=steps] .lane:not(.you):not([data-lane=done]),[data-tour=you] .lane.you,[data-tour=done] .lane[data-lane=done]{opacity:1}
+[data-tour] .lane{box-shadow:none}[data-tour=you] .lane.you{box-shadow:0 0 0 4px var(--you)}[data-tour] main{padding-bottom:180px}
+#tour{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:min(620px,calc(100vw - 24px));background:var(--bg);border:2px solid var(--run);border-radius:14px;padding:16px 20px;box-shadow:0 12px 40px #0007}
+#tour p{font-size:19px;line-height:1.4;overflow-wrap:anywhere}#tour small{color:var(--soft)}
+@media(min-width:1001px){[data-tour=you] #tour{left:2.5vw;transform:none}}
+@media(prefers-reduced-motion:reduce){.lane,#sum,#loops,.bar{transition:none}}
 @media(max-width:1000px){#board{grid-template-columns:minmax(0,1fr)}.lane{min-height:0}}
 </style>
 </head>
 <body>
 <div id="said" role="status"></div>
 <header>
-<h1>Factory monitor</h1>
+<div class="top"><h1>Factory monitor</h1><button type="button" id="show">Show me around</button></div>
+<p id="sum"></p>
 <ul id="loops" aria-label="Loops"></ul>
 <div class="bar">
 <form id="add" hidden><label for="num">Put an issue on the loop</label><input id="num" inputmode="numeric" placeholder="#47" autocomplete="off"><label for="into" id="intolabel">in</label><select id="into"></select><button>Show it first</button></form>
@@ -86,6 +99,8 @@ dialog pre{margin:0;background:var(--lane);border-radius:8px;padding:12px;white-
 <main id="board"></main>
 <footer>Choose a card for its plan, tests and review. Nothing changes until you say yes to a message that says what will.</footer>
 <dialog id="box" aria-labelledby="boxtitle"></dialog>
+<section id="tour" aria-label="Tour" hidden><small id="stop"></small><p id="caption" aria-live="polite"></p>
+<div class="acts"><button type="button" class="go" id="next">Next</button><button type="button" id="sound"></button><button type="button" id="end">End the tour</button></div></section>
 <div id="did" role="status"></div>
 <script nonce="__NONCE__">
 "use strict";
@@ -166,11 +181,93 @@ function draw() {
     const lane = el("section", "lane" + (key === "you" ? " you" : "") + (live ? " live" : ""), el("div", "rail"), title,
       mine.length ? el("ul", "", ...mine.map(cardOf)) : el("p", "none", none));
     lane.setAttribute("aria-labelledby", title.id);
+    lane.dataset.lane = key;
     return lane;
   }));
+  $("sum").replaceChildren(...summary(only));
   scrollTo(scrollX, scrolled);
   lost = had && !focusCard(had) ? had : null;
 }
+
+/* What a person came to find out, in words: what it's on, and whether they're needed. Only what the cards say. */
+const DOING = {planning: "Planning", building: "Building", checking: "Checking"};
+const shown = only => state.cards.filter(card => !only || card.repo === only);
+const things = n => n === 1 ? "1 thing needs you" : n + " things need you";
+function summary(only) {
+  const cards = shown(only), on = cards.filter(card => card.kind === "now"), mine = cards.filter(card => card.column === "you").length;
+  const loops = state.repos.filter(repo => !only || repo.key === only);
+  return [...on.length === 1 ? [DOING[on[0].column] + " now: ", el("b", "", on[0].title), ". "]
+    : [on.length ? "Working on " + on.length + " things now. " : loops.some(repo => repo.running === null)
+      ? "This page can't tell whether anything is being worked on. " : "Nothing is being worked on right now. "],
+    mine ? el("b", "you", things(mine)) : "Nothing needs you right now", "."];
+}
+
+/* A tour of the page as it is now, one part at a time. It speaks only with a voice kept on this computer: an online one
+   would send what it says, issue titles included, to whoever runs it. */
+const mouth = window.speechSynthesis;
+let stop = -1, talks = true, turn = 0;
+const voice = () => {
+  const here = mouth ? mouth.getVoices().filter(v => v.localService && v.lang.startsWith("en")) : [];
+  return here.find(v => v.default) || here[0];
+};
+if (mouth) mouth.getVoices();  // Chrome loads them once they've been asked for
+const STOPS = [
+  ["sum", () => "This factory does jobs on your code by itself. The line at the top says what it's doing now, and whether it needs you."],
+  ["steps", () => "Each card is one job. It moves from left to right: waiting, planning, building, then checking." + on()],
+  ["you", () => "Start here. When a job needs a person, it stops in this column. " + yours()],
+  ["done", () => "Finished jobs end up here. That's all of it. Choose any card to read more about it."]];
+function on() {
+  const one = shown($("repo").value).find(card => card.kind === "now");
+  return one ? " The one with the blue edge is being worked on now: " + one.title + "." : " Nothing is being worked on right now.";
+}
+function yours() {
+  const mine = shown($("repo").value).filter(card => card.column === "you");
+  if (!mine.length) return "Nothing needs you right now.";
+  const why = {blocked: " It got stuck, and the card says why.", pr: " It's finished, and its pull request is ready for you to review."};
+  return things(mine.length) + ". The first is: " + mine[0].title + "." + (why[mine[0].kind] || "");
+}
+function hush() { turn++; if (mouth) mouth.cancel(); }
+function visit(to) {
+  hush();
+  if (!state) return;
+  stop = to;
+  const over = stop < 0 || stop >= STOPS.length;
+  $("tour").hidden = over;
+  if (over) {
+    stop = -1;
+    delete document.body.dataset.tour;
+    return $("show").focus();
+  }
+  const [name, text] = STOPS[stop], said = text(), found = voice();
+  document.body.dataset.tour = name;
+  $("stop").textContent = (stop + 1) + " of " + STOPS.length;
+  $("caption").textContent = said;
+  $("next").textContent = stop === STOPS.length - 1 ? "Done" : "Next";
+  $("sound").hidden = !found;
+  $("sound").textContent = talks ? "Sound off" : "Sound on";
+  const part = document.querySelector(name === "sum" ? "#sum" : name === "steps" ? "[data-lane=waiting]" : "[data-lane=" + name + "]");
+  if (part) part.scrollIntoView({block: name === "sum" ? "center" : "nearest"});
+  $("next").focus({preventScroll: true});
+  if (!found || !talks) return;
+  const mine = turn, parts = said.match(/[^.!?]+[.!?]*(\s|$)/g) || [said];  // Chrome drops a long one part way through
+  const speak = i => {
+    if (mine !== turn) return;
+    // It goes on by itself only while it speaks. In silence a person reads at their own pace.
+    if (i === parts.length) return setTimeout(() => { if (mine === turn && stop < STOPS.length - 1) visit(stop + 1); }, 700);
+    const words = new SpeechSynthesisUtterance(parts[i]);
+    words.voice = found;
+    words.onend = () => speak(i + 1);
+    mouth.speak(words);
+  };
+  speak(0);
+}
+$("show").onclick = () => visit(0);
+$("next").onclick = () => visit(stop + 1);
+$("end").onclick = () => visit(-1);
+$("sound").onclick = () => { talks = !talks; visit(stop); };
+addEventListener("pagehide", hush);
+addEventListener("keydown", key => { if (key.key === "Escape" && stop >= 0 && !$("box").open) visit(-1); });
+
 function focusCard(which) {
   const again = [...document.querySelectorAll(".card, #loops button")].find(card => card.dataset.id === which);
   if (again) again.focus({preventScroll: true});

@@ -13,6 +13,14 @@ from there.
 It needs a factory on 2027.01 or later. Leave the command running while you look,
 and press Ctrl-C to end it. A loop keeps going either way.
 
+The line at the top says what the loop is on and how many things need you.
+
+**First time here?** Choose **Show me around**. It lights up one part of the page at a
+time and explains it, using the issues you have now. It reads each step aloud where
+your browser has an English voice kept on your computer, and the words are always on
+screen. An online voice is never used, since that would send your issues' titles to
+whoever runs it. **Sound off** stops the talking, and Escape ends the tour.
+
 ## What the columns mean
 
 | Column | What's in it |
