@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check each extension and run its tests inside a skeleton, as a factory that turned it on has them.
 
-    python3 tests/in_skeleton.py SKELETON [name ...]     every extension, or the ones named
+    python3 tests/in_skeleton.py SKELETON [name ...]               every extension, or the ones named
+    python3 tests/in_skeleton.py SKELETON --changed-since=COMMIT   the ones changed since then, and what depends on them
 
 SKELETON is a clone of sanvio-factory-skeleton to copy the files into, so use one you can throw away.
 CI runs this. A new folder under extensions/ needs no change here or in CI. Python 3.9+.
@@ -14,6 +15,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Files no extension's tests depend on. A change to any other file outside extensions/ tests every extension.
+APART = {"CHANGELOG.md", "LICENSE", "README.md", "SECURITY.md", "reviews.json", "tests/reviews.py", "tests/test_reviews.py",
+         "tests/test_release.py", "tests/test_in_skeleton.py", ".github/release.py", ".github/workflows/release.yml",
+         ".github/workflows/staging-issues.yml"}
+# An extension whose tests use another when it's there, without requiring it: a change to that one tests this one too.
+USES = {"security-review": ["evals"]}
 
 
 def command_problems(folder, found, skeleton):
@@ -97,9 +104,33 @@ def old_folder(root=ROOT):
     return ["projects/extension.json isn't the same as extensions/projects/extension.json: copy it over"]
 
 
+def changed(since):
+    """The names of the extensions changed since a commit, and of those that depend on them, or None for every one."""
+    done = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "--end-of-options", since, "HEAD", "--"],
+                          cwd=str(ROOT), stdout=subprocess.PIPE)
+    if done.returncode:
+        return None
+    needs = {path.parent.name: json.loads(path.read_text(encoding="utf-8")).get("requires", []) + USES.get(path.parent.name, [])
+             for path in (ROOT / "extensions").glob("*/extension.json")}
+    found = set()
+    for path in done.stdout.decode("utf-8", "replace").split("\0"):
+        parts = path.split("/")
+        if parts[0] == "extensions" and len(parts) > 2 and parts[1] in needs:
+            found.add(parts[1])
+        elif path and path not in APART:
+            return None
+    while True:
+        more = {name for name, need in needs.items() if found & set(need)} - found
+        if not more:
+            return found
+        found |= more
+
+
 def main(argv):
     if not argv or argv[0].startswith("-"):
         sys.exit(__doc__)
+    since = [word.partition("=")[2] for word in argv if word.startswith("--changed-since=")]
+    argv = [word for word in argv if not word.startswith("--changed-since=")]
     skeleton = Path(argv[0]).resolve()
     sys.path.insert(0, str(skeleton / "scripts"))
     import extensions  # the skeleton's own, so an extension.json is read as a factory reads it
@@ -107,6 +138,10 @@ def main(argv):
     unknown = set(argv[1:]) - {folder.name for folder in folders}
     if unknown or not folders:
         sys.exit("no such extension: {}".format(", ".join(sorted(unknown)) or "extensions/ holds none"))
+    chosen = changed(since[0]) if since and since[0] else None
+    if chosen is not None:
+        print("testing {}; the other {} are checked, not tested".format(
+            ", ".join(sorted(chosen)) or "none", len(folders) - len(chosen)), flush=True)
     failed = old_folder()
     for folder in folders:
         if argv[1:] and folder.name not in argv[1:]:
@@ -122,6 +157,8 @@ def main(argv):
             theirs = extensions.read_extension((ROOT / "extensions" / need / "extension.json").read_text(encoding="utf-8"))
             place(expanded(theirs, ROOT / "extensions" / need, extensions)["files"], skeleton)
         place(found["files"], skeleton)
+        if chosen is not None and folder.name not in chosen:
+            continue  # placed all the same, so the chosen ones' tests find what they find when every one is tested
         tests = [item["to"][:-len(".py")].replace("/", ".") for item in found["files"]
                  if item["to"].startswith("tests/test_")]
         if subprocess.run([sys.executable, "-m", "unittest", "-v"] + tests, cwd=str(skeleton)).returncode:

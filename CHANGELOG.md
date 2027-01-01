@@ -2,6 +2,17 @@
 
 Newest first.
 
+## 2027-01-01 · A pull request tests what it changes
+
+CI tested every extension on each push to a pull request. It now tests the ones
+the pull request changes and those that depend on them, and still checks every
+folder. A change to the tests' own tools or the skeleton's commit tests them all,
+and so does each merge to `staging` and each release. A new push ends the run it
+replaces.
+
+**Do:** if your extension's tests use another extension without requiring it, add
+the pair to `USES` in `tests/in_skeleton.py`.
+
 ## 2026-12-31 · security-review: links can't lead the reviewer astray
 
 A change could turn `.claude/` into a link, and the reviewer then read the
