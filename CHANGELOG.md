@@ -2,6 +2,19 @@
 
 Newest first.
 
+## 2026-12-31 · kanban: a label for each ticket's column
+
+A new extension. It keeps one `kanban:` label on each GitHub ticket, for the
+column the loop has it in: Backlog, Ready, Building, Blocked, Review or Done.
+A board in your tracker that groups by label then shows the loop's work. The
+column comes from the loop's own state, the ready and blocked labels, and the
+ticket's pull request. It adds and takes off only `kanban:` labels, and a `gh`
+failure never stops the loop: the next sync puts the label right. With the
+`projects` extension on, each project goes by its own loop. `docs/kanban.md` has
+the columns.
+
+**Do:** run `./factory add kanban`, merge its pull request, and run `./factory kanban sync`. On a factory on 2027.01 or later, run `./factory hooks on kanban` and start the loop again, so the labels stay right as it works.
+
 ## 2026-12-31 · tickets: one ready ticket from a rough idea
 
 Tell your agent an idea and ask for a ticket. The `tickets` extension's new
