@@ -17,6 +17,7 @@ round back to the builder and 1 blocks the issue. The report stays on this machi
 import argparse
 import json
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -41,8 +42,8 @@ VERDICT = re.compile(r"\s*\*{0,2}Verdict:\*{0,2}\s*(NOT-READY|READY)\.?\*{0,2}\s
 # "### High: title", "### 2. [Critical] title" and a bare "## High", but not "## High-level summary".
 FINDING = re.compile(r"#{2,4}\s+(?:\d+[.)]\s*)?[*\[]*(Critical|High|Medium|Low)(?:[*\]]*\s*:|[*]*\]|\s*[*]*\s*$)", re.I)
 SEVERITIES = ("critical", "high", "medium", "low")
-# Files an agent takes instructions or settings from.
-STEERS = re.compile(r"(^|/)((agents|claude|claude\.local|gemini)\.md|\.mcp\.json|\.(claude|codex|cursor|kiro|gemini)/.*)$", re.I)
+# Files an agent takes instructions or settings from, and their folders' own names: a change can make one a link.
+STEERS = re.compile(r"(^|/)((agents|claude|claude\.local|gemini)\.md|\.mcp\.json|\.(claude|codex|cursor|kiro|gemini)(/.*)?)$", re.I)
 # .md files that are instructions too, so a change to one is read. Any other .md is prose.
 INSTRUCTS = re.compile(r"(^|/)((agents|claude|claude\.local|gemini|skill)\.md$|(agents|skills|steering|commands|prompts)/|"
                        r"\.(claude|codex|cursor|kiro|gemini|github)/)", re.I)
@@ -106,6 +107,39 @@ def drop(folder):
         shutil.rmtree(str(folder), onerror=writable)
 
 
+def steering(checkout, start, files):
+    """Those of files an agent takes instructions from in the repo as it was at start, one it reached through a link, such
+    as .claude/skills to tools/skills, among them."""
+    links = {}
+    for entry in git(checkout, "ls-tree", "-r", "-z", start).split("\0"):
+        about, _, name = entry.partition("\t")
+        if about.startswith("120000 "):
+            to = git(checkout, "cat-file", "blob", about.split()[2])
+            links[name] = posixpath.normpath(posixpath.join(posixpath.dirname(name), to))
+    led = set()
+
+    def steers(name):
+        return bool(STEERS.search(name)) or any(name == to or name.startswith(to + "/") for to in led)
+    while True:  # a link can lead to another
+        more = {to for name, to in links.items() if steers(name)} - led
+        if not more:
+            return [name for name in files if steers(name)]
+        led |= more
+
+
+def unlinked(where, name):
+    """Take name out of where, and any link on the way to it. Nothing is deleted through a link: one a change made can
+    lead out of the copy."""
+    path = Path(where)
+    for part in Path(name).parts:
+        path = path / part
+        if path.is_symlink():
+            path.unlink()
+            return
+    if path.is_file():
+        path.unlink()
+
+
 def copy_of(checkout, start, head, where, diff=""):
     """A clean copy of one commit in where, with what steers an agent put back to how it was at start, and the whole of a
     change too long for the prompt."""
@@ -113,11 +147,13 @@ def copy_of(checkout, start, head, where, diff=""):
     git(checkout, "clone", "-q", "--shared", "--no-checkout", str(checkout), str(where))
     git(where, "checkout", "-q", "--detach", head)
     if start != head:
-        for name in git(where, "diff", "--name-only", "--no-renames", "-z", start, head).split("\0"):
-            if name and STEERS.search(name):
-                (Path(where) / name).unlink(missing_ok=True)
-                if git(where, "ls-tree", "--name-only", start, "--", name).strip():
-                    git(where, "checkout", "-q", start, "--", name)
+        changed = [name for name in git(where, "diff", "--name-only", "--no-renames", "-z", start, head).split("\0") if name]
+        steers = steering(where, start, changed)
+        for name in steers:  # all of them out before any goes back, as a folder can have become a link, or a link a folder
+            unlinked(where, name)
+        for name in steers:
+            if git(where, "ls-tree", "--name-only", start, "--", name).strip():
+                git(where, "checkout", "-q", start, "--", name)
     if len(diff) > DIFF_CAP:
         (Path(where) / WHOLE).unlink(missing_ok=True)  # one the change brought could be a link to somewhere else
         (Path(where) / WHOLE).write_text(diff, encoding="utf-8")
@@ -126,8 +162,8 @@ def copy_of(checkout, start, head, where, diff=""):
 
 # -- the reviewer ----------------------------------------------------------
 
-def prompt(files, diff, ticket="", before="", root=ROOT):
-    """What the reviewer is sent. files is None for a whole repo. Everything that isn't ours sits between two lines
+def prompt(files, diff, ticket="", before="", root=ROOT, steers=()):
+    """What the reviewer is sent. files is None for a whole repo. steers is what steering() gives. Everything that isn't ours sits between two lines
     holding a word nobody could have guessed, so text in it can't close its own part."""
     try:
         text = (Path(root) / INSTRUCTIONS).read_text(encoding="utf-8")
@@ -142,7 +178,7 @@ def prompt(files, diff, ticket="", before="", root=ROOT):
         out.append("Review the whole repo.")
         return "".join(out) + "\n"
     out.append("Review the change below. Open the files around it: what it calls, and what calls it.")
-    if any(STEERS.search(name) for name in files):
+    if steers or any(STEERS.search(name) for name in files):
         out.append(" The files an agent takes instructions from are here as they were before the change. Read what it "
                    "does to them in the diff.")
     hidden = re.findall(r"(?m)^Binary files (.*) differ$", diff)
@@ -284,7 +320,8 @@ def check(event, root=ROOT, out=print):
         ready, found = read(report.read_text(encoding="utf-8"))
         before = "" if ready or ready is None else to_fix(report.read_text(encoding="utf-8"), found)
     ticket = folder / "ticket.md"
-    text = prompt(files, diff, ticket.read_text(encoding="utf-8") if ticket.exists() else "", before, root)
+    text = prompt(files, diff, ticket.read_text(encoding="utf-8") if ticket.exists() else "", before, root,
+                  steering(checkout, start, files))
     copy = checkout.with_name(checkout.name + "-security")
     try:
         said, cost = session(loop.with_json(loop.split_command(agent_of(root)[0])), text,
@@ -324,7 +361,7 @@ def review(folder, base=None, whole=False, root=ROOT, out=print):
         start, head, files, diff = change_in(checkout, base)
         if not files:
             raise Refused("nothing committed differs from origin/{}. Add --all to review the whole repo".format(base))
-        text = prompt(files, diff, root=root)
+        text = prompt(files, diff, root=root, steers=steering(checkout, start, files))
     if git(checkout, "status", "--porcelain").strip():
         out("Edits that aren't committed aren't reviewed.")
     out("Reviewing {} with `{}`. It's one agent session, and can take several minutes.".format(
