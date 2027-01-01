@@ -117,6 +117,9 @@ Opening a pull request? Send it to `staging`.
 The [Releases page](https://github.com/SanvioLabs/sanvio-factory-extensions/releases)
 says what each version changes.
 
+Each release carries one small file per extension, and GitHub counts each
+download of one; the count is public. Nothing is sent to Sanvio Labs.
+
 ## Licence
 
 MIT ([`LICENSE`](LICENSE)), for this repo. Each extension's source repo

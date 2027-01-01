@@ -2,6 +2,15 @@
 
 Newest first.
 
+## 2026-12-31 · Each release carries one file per extension
+
+From 2027.01, each release on GitHub carries a `<name>.json` for every
+extension: its name, this repo, its folder and the commit the release was made
+from. `.github/release.py files` writes them. GitHub counts each file's
+downloads, and the count is public; nothing is sent to Sanvio Labs.
+
+**Do:** nothing.
+
 ## 2026-12-31 · kanban: a label for each ticket's column
 
 A new extension. It keeps one `kanban:` label on each GitHub ticket, for the
