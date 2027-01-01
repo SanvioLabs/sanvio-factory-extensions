@@ -65,6 +65,29 @@ name what a person types after `./factory`, such as `./factory voice`. Its `hook
 are the ones it offers the loop, each off until a person turns it on. Its `modes`
 say how much it can do without a person.
 
+## Reviewed
+
+[`reviews.json`](reviews.json) has an entry for each extension, and says which a
+person has reviewed and at which commit. Reviewed means a person read every file
+in that extension's folder at that commit, ran its tests, and checked what it can
+reach: the files it writes, the commands it runs, and the services it talks to.
+It doesn't promise there are no bugs. A review holds only while the folder stays
+as it was at that commit. Once the folder changes, the review no longer counts
+until someone reviews it again.
+
+Only a person records a review, never an agent. Commit first, then, from this
+repo's root:
+
+```bash
+python3 tests/reviews.py record voice --by your-github-login
+python3 tests/reviews.py list    # the reviews that still hold, as JSON
+python3 tests/reviews.py check   # what CI runs
+```
+
+`record` refuses while that folder has uncommitted changes. `workflows` lives in
+another repo, so its `record` also takes `--commit` with the full id of the
+commit you reviewed.
+
 ## Tests
 
 Each extension's tests run inside a skeleton, as they do in a factory that

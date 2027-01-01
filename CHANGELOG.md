@@ -2,6 +2,19 @@
 
 Newest first.
 
+## 2026-12-31 · reviews.json: which extensions a person has reviewed
+
+`reviews.json` has an entry for each extension, plus `workflows`. It gives
+each one's title, summary, author, category and repo, and for one a person has
+reviewed, the commit, who reviewed it and when. `python3 tests/reviews.py record`
+records a review, and refuses while the folder has uncommitted changes. `list`
+prints the reviews that still hold, leaving out any whose folder has changed
+since. `check`, which CI runs, fails when an extension has no entry or an entry
+is missing a field. None is reviewed yet. The README's *Reviewed* section says
+what a review covers.
+
+**Do:** nothing.
+
 ## 2026-12-31 · kanban: a label for each ticket's column
 
 A new extension. It keeps one `kanban:` label on each GitHub ticket, for the
