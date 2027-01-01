@@ -15,6 +15,16 @@ the columns.
 
 **Do:** run `./factory add kanban`, merge its pull request, and run `./factory kanban sync`. On a factory on 2027.01 or later, run `./factory hooks on kanban` and start the loop again, so the labels stay right as it works.
 
+## 2026-12-31 · tickets: one ready ticket from a rough idea
+
+Tell your agent an idea and ask for a ticket. The `tickets` extension's new
+`create-ticket` skill reads the repo and its open issues, drafts one ticket in
+the issue template's sections, and asks you for any decision it can't make. It
+creates the issue only on a yes, and adds the ready label only on a second,
+separate yes. A spec with phases still goes through `steering/tickets.md`.
+
+**Do:** run `./factory update tickets` (`python3 scripts/extensions.py update tickets` in a factory from before 2027.01).
+
 ## 2026-12-31 · monitor: a line that sums it up, and a tour
 
 The page now opens with one line: what the loop is on, by name, and how many things need
