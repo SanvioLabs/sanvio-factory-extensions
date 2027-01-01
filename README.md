@@ -89,10 +89,8 @@ another repo, so its `record` also takes `--commit` with the full id of the
 commit you reviewed.
 
 A person sets each entry's `author` and `category`, and the list of
-`categories`. Until then they're empty: `check` names them as waiting on a
-person without failing, and `record` refuses that entry. CI checks out only the
-latest commit, so there `check` says it can't compare a review made at an older
-one, and doesn't fail.
+`categories`. A new entry can leave the first two empty: `check` names them as
+waiting on a person without failing, and `record` refuses that entry.
 
 ## Tests
 

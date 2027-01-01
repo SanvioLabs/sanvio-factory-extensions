@@ -10,9 +10,9 @@ reviewed, the commit, who reviewed it and when. `python3 tests/reviews.py record
 records a review, and refuses while the folder has uncommitted changes. `list`
 prints the reviews that still hold, leaving out any whose folder has changed
 since. `check`, which CI runs, fails when an extension has no entry or an entry
-is missing a field. Each entry's author and category, and the list of
-categories, are still empty for a person to set: `check` names them without
-failing, and `record` refuses an entry until they're set. For `workflows`, which
+is missing a field. A new extension's author and category can wait, left empty:
+`check` names them without failing, and `record` refuses that entry until
+they're set. For `workflows`, which
 lives in another repo, `record` takes the reviewed commit with `--commit`. None
 is reviewed yet. The README's *Reviewed* section says what a review covers.
 

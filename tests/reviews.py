@@ -19,7 +19,7 @@ An entry's author and category, and the file's list of categories, are a person'
 an empty value: check names what's waiting without failing, and record refuses that entry, so nothing is reviewed
 with a gap in it. A field that's missing altogether, or any other field left empty, still fails.
 
-CI checks out only the latest commit, so there a review at an older commit is named as one it can't compare.
+A checkout with only the latest commit can't compare an older review, and says so. CI checks out every commit.
 
 Standard library only, and Python 3.9.
 """

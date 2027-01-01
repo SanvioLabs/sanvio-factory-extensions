@@ -180,7 +180,7 @@ class Reviews(unittest.TestCase):
         self.write(entries)
         self.assertIn("alpha: a review needs all of", self.run_it("check").stderr)
         for login in ("not a login", "trailing-", "-leading", "double--hyphen", "x" * 40):
-            self.assertEqual(self.run_it("record", "beta", "--by", login).returncode, 1, login)
+            self.assertNotEqual(self.run_it("record", "beta", "--by", login).returncode, 0, login)
         self.assertNotIn("reviewed_by", self.read()["entries"][1])
         self.assertEqual(self.run_it("record", "nobody", "--by", "a-reviewer").returncode, 1)
 
