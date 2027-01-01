@@ -97,8 +97,13 @@ waiting on a person without failing, and `record` refuses that entry.
 Each extension's tests run inside a skeleton, as they do in a factory that
 turned it on. CI checks the skeleton out at the commit named in
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and runs them on Linux, macOS and
-Windows. When the skeleton's loop changes, that commit moves with it. To run
-them yourself:
+Windows. When the skeleton's loop changes, that commit moves with it.
+
+A pull request tests the extensions it changes and those that depend on them. One
+that changes the tests' own tools or the skeleton's commit tests every extension,
+and so does each merge to `staging` and each release. If your tests use another
+extension without requiring it, add the pair to `USES` in
+[`tests/in_skeleton.py`](tests/in_skeleton.py). To run them yourself:
 
 ```bash
 git clone https://github.com/SanvioLabs/sanvio-factory-skeleton.git skeleton

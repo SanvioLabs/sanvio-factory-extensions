@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request ends the run it replaces. Runs on staging, main and a release branch all finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # main changes only by a release or an urgent fix. A copy of this repo skips the check.
   gate:
@@ -27,6 +32,10 @@ jobs:
   tests:
     name: tests (${{ matrix.os }}, ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    env:
+      # A pull request tests the extensions it changes, and those that depend on them. Empty tests every one: after a
+      # merge, on a release, and on anything that goes to main.
+      SINCE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.base.sha || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,13 +75,15 @@ jobs:
         run: python -m unittest tests.test_release -v
       - name: reviews.json has an entry for each extension, and its tool works
         run: python tests/reviews.py check && python -m unittest tests.test_reviews -v
+      - name: a pull request tests the extensions it changes
+        run: python -m unittest tests.test_in_skeleton -v
       - name: each extension, checked and tested inside the skeleton
         shell: bash
         env:
           OPEN_FACTORY_TESTS: all
-        run: python tests/in_skeleton.py skeleton
+        run: python tests/in_skeleton.py skeleton --changed-since="$SINCE"
       - name: and inside the 2026.12 skeleton
         shell: bash
         env:
           OPEN_FACTORY_TESTS: all
-        run: python tests/in_skeleton.py skeleton-2026.12
+        run: python tests/in_skeleton.py skeleton-2026.12 --changed-since="$SINCE"
