@@ -140,7 +140,33 @@ class Reviews(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("alpha: category 'other'", done.stderr)
         self.write(self.read()["entries"], categories=())
-        self.assertIn("no \"categories\"", self.run_it("check").stderr)
+        self.assertIn("alpha: category 'other' isn't one of the categories: none listed", self.run_it("check").stderr)
+        data = self.read()
+        del data["categories"]
+        (self.root / "reviews.json").write_text(json.dumps(data))
+        self.assertIn('needs a "categories" list', self.run_it("check").stderr)
+
+    def test_what_a_person_hasnt_set_yet_is_named_passes_and_cant_be_reviewed(self):
+        entries = self.read()["entries"]
+        for one in entries:
+            one.update(author="", category="")
+        self.write(entries, categories=())
+        self.commit("nothing set yet")
+        done = self.run_it("check")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("waiting on a person: reviews.json lists no categories yet", done.stdout)
+        self.assertIn("waiting on a person: alpha: no author or category yet", done.stdout)
+        before = (self.root / "reviews.json").read_bytes()
+        done = self.run_it("record", "alpha", "--by", "a-reviewer")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("alpha has no author or category yet", done.stderr)
+        self.assertEqual((self.root / "reviews.json").read_bytes(), before)
+        # Only author and category may wait. A title left empty still fails.
+        entries[1]["title"] = ""
+        self.write(entries, categories=())
+        done = self.run_it("check")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("beta: no title", done.stderr)
 
     def test_a_folder_without_an_entry_fails(self):
         (self.root / "extensions" / "delta").mkdir()
@@ -153,7 +179,9 @@ class Reviews(unittest.TestCase):
         entries[0]["reviewed_by"] = "a-reviewer"
         self.write(entries)
         self.assertIn("alpha: a review needs all of", self.run_it("check").stderr)
-        self.assertEqual(self.run_it("record", "beta", "--by", "not a login").returncode, 1)
+        for login in ("not a login", "trailing-", "-leading", "double--hyphen", "x" * 40):
+            self.assertEqual(self.run_it("record", "beta", "--by", login).returncode, 1, login)
+        self.assertNotIn("reviewed_by", self.read()["entries"][1])
         self.assertEqual(self.run_it("record", "nobody", "--by", "a-reviewer").returncode, 1)
 
 

@@ -15,6 +15,12 @@ with its commit and isn't compared.
 check fails when a folder in extensions/ has no entry, an entry lacks a field, or an entry's category isn't one of
 the file's categories. It names each review that's out of date, or can't be compared, without failing.
 
+An entry's author and category, and the file's list of categories, are a person's to set. Until they are, each is
+an empty value: check names what's waiting without failing, and record refuses that entry, so nothing is reviewed
+with a gap in it. A field that's missing altogether, or any other field left empty, still fails.
+
+CI checks out only the latest commit, so there a review at an older commit is named as one it can't compare.
+
 Standard library only, and Python 3.9.
 """
 import argparse
@@ -27,8 +33,11 @@ from pathlib import Path
 
 THIS_REPO = "SanvioLabs/sanvio-factory-extensions"
 FIELDS = ("name", "title", "summary", "author", "category", "repo", "folder")
+# Set by a person, not from the repo: an empty value means not set yet.
+A_PERSONS = ("author", "category")
 REVIEW = ("commit", "reviewed_by", "reviewed_on")
-LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
+# GitHub's rule: letters, digits and single hyphens between them, at most 39 characters.
+LOGIN = re.compile(r"(?=[A-Za-z0-9-]{1,39}\Z)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -80,12 +89,25 @@ def changed(root, entry):
     return None
 
 
+def waiting(data):
+    """What a person hasn't set yet. None of it fails check."""
+    found = []
+    if data.get("categories") == []:
+        found.append("reviews.json lists no categories yet")
+    for n, entry in enumerate(data["entries"]):
+        if isinstance(entry, dict):
+            unset = [f for f in A_PERSONS if entry.get(f) == ""]
+            if unset:
+                found.append("{}: no {} yet".format(entry.get("name") or "entry {}".format(n + 1), " or ".join(unset)))
+    return found
+
+
 def problems(root, data):
-    """What makes the file wrong. An out-of-date review isn't one."""
+    """What makes the file wrong. An out-of-date review, or what waits on a person, isn't one."""
     found = []
     categories = data.get("categories")
-    if not isinstance(categories, list) or not categories or not all(isinstance(c, str) and c for c in categories):
-        found.append('reviews.json names no "categories": a person sets them')
+    if not isinstance(categories, list) or not all(isinstance(c, str) and c.strip() for c in categories):
+        found.append('reviews.json needs a "categories" list of names, empty until a person sets them')
         categories = []
     names = set()
     for n, entry in enumerate(data["entries"]):
@@ -97,10 +119,14 @@ def problems(root, data):
             found.append("{}: named twice".format(name))
         names.add(name)
         for field in FIELDS:
-            if not isinstance(entry.get(field), str) or not entry[field].strip():
+            value = entry.get(field)
+            if field in A_PERSONS and value == "":
+                continue
+            if not isinstance(value, str) or not value.strip():
                 found.append("{}: no {}".format(name, field))
-        if categories and entry.get("category") and entry["category"] not in categories:
-            found.append("{}: category {!r} isn't one of {}".format(name, entry["category"], ", ".join(categories)))
+        if isinstance(entry.get("category"), str) and entry["category"] and entry["category"] not in categories:
+            found.append("{}: category {!r} isn't one of the categories: {}".format(
+                name, entry["category"], ", ".join(categories) or "none listed"))
         if local(entry) and entry.get("folder") and entry["folder"] != "extensions/{}".format(entry.get("name")):
             found.append("{}: folder should be extensions/{}".format(name, entry.get("name")))
         given = [f for f in REVIEW if entry.get(f)]
@@ -122,6 +148,10 @@ def record(root, name, by, commit=None):
     entry = next((e for e in data["entries"] if isinstance(e, dict) and e.get("name") == name), None)
     if entry is None:
         raise Refused("reviews.json has no entry named {}".format(name))
+    unset = [f for f in A_PERSONS if not entry.get(f)]
+    if unset:
+        raise Refused("{} has no {} yet: a person sets that in reviews.json before it's reviewed".format(
+            name, " or ".join(unset)))
     if local(entry):
         if commit:
             raise Refused("{} is reviewed at this checkout's HEAD: leave out --commit".format(name))
@@ -176,6 +206,8 @@ def main(argv=None):
                     why = changed(root, entry)
                     if why:
                         print("{}: {}".format(entry.get("name"), why))
+            for what in waiting(data):
+                print("waiting on a person: " + what)
             found = problems(root, data)
             for problem in found:
                 print("ERROR " + problem, file=sys.stderr)
