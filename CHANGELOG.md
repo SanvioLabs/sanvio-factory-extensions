@@ -9,10 +9,21 @@ column the loop has it in: Backlog, Ready, Building, Blocked, Review or Done.
 A board in your tracker that groups by label then shows the loop's work. The
 column comes from the loop's own state, the ready and blocked labels, and the
 ticket's pull request. It adds and takes off only `kanban:` labels, and a `gh`
-failure never stops the loop: the next sync puts the label right.
-`docs/kanban.md` has the columns.
+failure never stops the loop: the next sync puts the label right. With the
+`projects` extension on, each project goes by its own loop. `docs/kanban.md` has
+the columns.
 
 **Do:** run `./factory add kanban`, merge its pull request, and run `./factory kanban sync`. On a factory on 2027.01 or later, run `./factory hooks on kanban` and start the loop again, so the labels stay right as it works.
+
+## 2026-12-31 · monitor: a line that sums it up, and a tour
+
+The page now opens with one line: what the loop is on, by name, and how many things need
+you. **Show me around** walks through the page a part at a time, using the issues you have
+now, and reads each step aloud. It speaks only with a voice kept on your computer, so no
+issue title is sent anywhere, and the words are always on screen. Someone who had never
+seen the page took a few minutes to read it, and didn't know where to start.
+
+**Do:** run `./factory update monitor`.
 
 ## 2026-12-31 · pqc: check a server's TLS, and notes for each move
 

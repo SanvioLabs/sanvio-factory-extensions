@@ -2,11 +2,14 @@
 """Keep one kanban:<column> label on each ticket, so a board in your tracker shows where the loop has it.
 
     ./factory kanban sync                    # put the right label on every open ticket, and on the loop's merged ones
-    ./factory kanban move <issue> <column>   # put one ticket in a column now
+    ./factory kanban move <issue> <column>   # put one of the factory's tickets in a column now
     scripts/kanban.py hook                   # what its hooks run, with the loop's event on stdin
 
+With the projects extension on, each project has a loop, tickets and state of its own. A sync by hand goes over the
+factory and every project, and a hook only over the repo its loop works. Ticket numbers are never carried between them.
+
 The columns are Backlog, Ready, Building, Blocked, Review and Done. Each comes from the loop's own state in
-.loop/status.json, the ticket's labels and its pull request:
+.loop/status.json, or the project's own, the ticket's labels and its pull request:
 
     Done      its pull request was merged
     Blocked   it has the blocked label
@@ -28,6 +31,7 @@ Standard library only, Python 3.9+.
 From the kanban extension, https://github.com/SanvioLabs/sanvio-factory-extensions, MIT. docs/kanban.md has more.
 """
 import json
+import re
 import subprocess
 import sys
 import time
@@ -44,10 +48,15 @@ WHAT = {"backlog": "Not on the loop yet", "ready": "Waits for the loop", "buildi
         "done": "Its pull request was merged"}
 GH_SECONDS = 60
 LISTED = 500  # open tickets one sync looks at, the newest first
+AT_ONCE = 100  # pull requests, and closed tickets, read in one call rather than one call each
 ASK_AT_MOST = 120  # seconds a sync keeps asking about the rest once gh has failed on one
 
 
 class GhFailed(Exception):
+    pass
+
+
+class NotOnGitHub(Exception):
     pass
 
 
@@ -71,31 +80,67 @@ def the_loop(root):
     return loop
 
 
-def loop_labels(root):
-    """(ready label, blocked label), as the loop reads them from loop.json."""
-    cfg = the_loop(root).load_config(root)
-    return cfg["ready_label"], cfg["blocked_label"]
+def origin(folder):
+    """owner/repo from a clone's origin, as the loop's own events name it, or None."""
+    try:
+        done = subprocess.run(["git", "-C", str(folder), "remote", "get-url", "origin"], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?$", done.stdout.strip()) if done.returncode == 0 else None
+    return found.group(1).split("@")[-1] if found else None
 
 
-def loop_running(root):
+class Place:
+    """One loop's repo, its state and its settings. The factory's has no name, and a project's has its own."""
+
+    def __init__(self, root, name=None, projects=None):
+        self.root, self.name, self.projects = root, name, projects
+        self.state = projects.state_dir(root, name) if name else root / ".loop"
+        self.repo = origin(root / "projects" / name if name else root)
+
+    def settings(self):
+        return self.projects.settings(self.root, self.name) if self.name else the_loop(self.root).load_config(self.root)
+
+
+def places(root):
+    """The factory's own loop, then each project's when the projects extension is here."""
+    found = [Place(root)]
+    if (root / "scripts" / "projects.py").is_file() and (root / "projects").is_dir():
+        sys.path.insert(0, str(root / "scripts"))
+        import projects
+        found += [Place(root, folder.name, projects) for folder in sorted((root / "projects").iterdir())
+                  if projects.NAME.match(folder.name) and not folder.is_symlink() and (folder / ".git").exists()]
+    return found
+
+
+def place_of(repo, root):
+    """The loop that works this repo, as its event names it. None when it isn't one of this factory's: then nothing is
+    labelled, since another repo's ticket numbers mean different tickets."""
+    if not repo:
+        return Place(root)
+    return next((place for place in places(root) if (place.repo or "").lower() == str(repo).lower()), None)
+
+
+def loop_running(root, state):
     """Whether a loop is running, or None when it can't tell. A loop that was stopped or killed leaves its last ticket
     as working in status.json, so that word alone doesn't make it Building. A core from before 2027.01 has no
     loop.running, so there it's the PID in the lock."""
     try:
         loop = the_loop(root)
         if getattr(loop, "running", None):
-            return loop.running(root / ".loop")
-        return bool(loop.pid_alive(int((root / ".loop" / "lock").read_text())))
+            return loop.running(state)
+        return bool(loop.pid_alive(int((state / "lock").read_text())))
     except FileNotFoundError:
         return False
     except Exception:  # noqa: BLE001 - when it can't tell, the loop's own word stands
         return None
 
 
-def loop_rows(root):
-    """{issue number: its row in .loop/status.json}. A file that's missing or can't be read gives none."""
+def loop_rows(state):
+    """{issue number: its row in that loop's status.json}. A file that's missing or can't be read gives none."""
     try:
-        status = json.loads((root / ".loop" / "status.json").read_text(encoding="utf-8"))
+        status = json.loads((state / "status.json").read_text(encoding="utf-8"))
         rows = status.get("issues") if isinstance(status, dict) else None
     except (OSError, ValueError):
         return {}
@@ -131,10 +176,15 @@ def column(labels, row, pr, ready, blocked, running=None):
 class Board:
     """The kanban: labels on one repo's tickets, changed only where they're wrong."""
 
-    def __init__(self, root, repo=None, gh=None, labels=None):
-        self.root, self.gh = root, gh or run_gh
-        self.repo = ["--repo", repo] if repo else []
-        self.ready, self.blocked = labels or loop_labels(root)
+    def __init__(self, loops, gh=None):
+        cfg = loops.settings()
+        if cfg.get("tracker", "github") != "github":
+            raise NotOnGitHub("{} uses {}, and these labels are for tickets on GitHub".format(
+                loops.name or "this factory", cfg["tracker"]))
+        self.loops, self.gh = loops, gh or run_gh  # the Place whose tickets these are
+        self.repo = ["--repo", loops.repo] if loops.repo else []
+        self.ready, self.blocked = cfg["ready_label"], cfg["blocked_label"]
+        self.prs, self.closed = {}, {}  # what a sync read in one call each: {link: state}, {ticket: labels}
         self.made = None  # the kanban: labels the repo has, once asked
         self.home = None  # (host, /owner/repo) of the repo, once asked
         self.running = None  # [whether a loop is running], once asked
@@ -164,11 +214,13 @@ class Board:
         if (row or {}).get("state") not in ("pr", "merged"):
             return None
         link = self.ours(row.get("pr"))
+        if link in self.prs:
+            return self.prs[link]
         return self.ask(["pr", "view", link, "--json", "state"]).get("state") if link else None
 
     def loop_running(self):
         if self.running is None:
-            self.running = [loop_running(self.root)]
+            self.running = [loop_running(self.loops.root, self.loops.state)]
         return self.running[0]
 
     def make(self, label):
@@ -200,14 +252,15 @@ class Board:
         return names(self.ask(["issue", "view", str(number), "--json", "labels"]).get("labels"))
 
     def place(self, number, labels=None, row=None):
-        labels = self.labels_of(number) if labels is None else labels
+        if labels is None:
+            labels = self.closed[number] if number in self.closed else self.labels_of(number)
         running = self.loop_running() if (row or {}).get("state") == "working" else None
         return self.put(number, labels, column(labels, row, self.pr_state(row), self.ready, self.blocked, running))
 
     def sync(self):
         """Put each ticket right. One that gh fails on is named, kept in self.failed, and the rest still go, until gh
         has failed and ASK_AT_MOST seconds have passed, so a gh that's down doesn't hold the loop up for long."""
-        rows = loop_rows(self.root)
+        rows = loop_rows(self.loops.state)
         listed = self.ask(["issue", "list", "--state", "open", "--limit", str(LISTED), "--json", "number,labels"])
         listed = listed if isinstance(listed, list) else []
         if len(listed) >= LISTED:
@@ -216,8 +269,16 @@ class Board:
         todo = [(issue["number"], names(issue.get("labels"))) for issue in listed]
         seen = {number for number, _ in todo}
         # A merge closes its ticket, so the loop's own tickets with a pull request are looked at too, once each.
-        todo += [(number, None) for number, row in rows.items()
-                 if number not in seen and row.get("state") in ("pr", "merged")]
+        opened = [number for number, row in rows.items() if row.get("state") in ("pr", "merged")]
+        ended = [number for number in opened if number not in seen]
+        todo += [(number, None) for number in ended]
+        # The loop looks for work every minute, so these are read together. One too old to be listed is asked about alone.
+        if opened:
+            self.prs = {pr["url"]: pr["state"] for pr in self.ask(
+                ["pr", "list", "--state", "all", "--limit", str(AT_ONCE), "--json", "url,state"]) or []}
+        if ended:
+            self.closed = {issue["number"]: names(issue.get("labels")) for issue in self.ask(
+                ["issue", "list", "--state", "closed", "--limit", str(AT_ONCE), "--json", "number,labels"]) or []}
         began = time.monotonic()
         for at, (number, labels) in enumerate(todo):
             if self.failed and time.monotonic() - began > ASK_AT_MOST:
@@ -240,7 +301,12 @@ def hook(event, root):
     """What the loop's event asks for: a sync before it looks for work, Building when it starts one, and the ticket's
     own column when it ends one."""
     at, number = event.get("at"), event.get("issue")
-    board = Board(root, event.get("repo"))
+    place = place_of(event.get("repo"), root)
+    if place is None:
+        print("kanban: {} isn't this factory's repo or one of its projects, so nothing was labelled.".format(
+            event.get("repo")), file=sys.stderr)
+        return
+    board = Board(place)
     if at == "pre:discover":
         board.sync()
     elif at == "pre:build" and type(number) is int:
@@ -250,7 +316,16 @@ def hook(event, root):
             labels = board.labels_of(number)
             board.put(number, labels, column(labels, None, "OPEN", board.ready, board.blocked))
         else:
-            board.place(number, None, loop_rows(root).get(number))
+            board.place(number, None, loop_rows(place.state).get(number))
+
+
+def sync_all(root):
+    """Every loop's repo, each from its own state. One that can't be read doesn't stop the rest."""
+    for place in places(root):
+        try:
+            Board(place).sync()
+        except Exception as err:  # noqa: BLE001 - a project's settings can be refused, in the projects extension's words
+            print("kanban: {} left as it was ({}).".format(place.name or "the factory", err), file=sys.stderr)
 
 
 def main(argv, stdin=sys.stdin, root=ROOT):
@@ -260,16 +335,18 @@ def main(argv, stdin=sys.stdin, root=ROOT):
         return 0 if argv else 2
     try:
         if argv[0] == "sync" and len(argv) == 1:
-            Board(root).sync()
+            sync_all(root)
         elif argv[0] == "move" and len(argv) == 3 and argv[1].lstrip("#").isdigit() and argv[2].lower() in COLUMNS:
-            Board(root).move(int(argv[1].lstrip("#")), argv[2].lower())
+            Board(Place(root)).move(int(argv[1].lstrip("#")), argv[2].lower())
         elif argv[0] == "hook" and len(argv) == 1:
             event = json.load(stdin)
             hook(event if isinstance(event, dict) else {}, root)
         else:
             print(usage, file=sys.stderr)
             return 2
-    except (GhFailed, ValueError, KeyError, TypeError, AttributeError, OSError, ImportError) as err:
+    except NotOnGitHub as err:
+        print("kanban: nothing was labelled ({}).".format(err), file=sys.stderr)
+    except Exception as err:  # noqa: BLE001 - a label is never worth holding the loop, and a hook that fails can
         print("kanban: labels left as they were ({}). The next sync puts them right.".format(err), file=sys.stderr)
     return 0
 

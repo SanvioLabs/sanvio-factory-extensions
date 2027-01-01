@@ -2,7 +2,8 @@
 
 The `kanban` extension keeps one `kanban:<column>` label on each ticket, so a
 board in your tracker, grouped or filtered by label, shows where the loop has it.
-It works on GitHub issues, through `gh`.
+It works on GitHub issues, through `gh`. A factory or project whose tickets are on
+Jira or Azure Boards gets no labels, and a sync says so.
 
 ## The columns
 
@@ -21,6 +22,9 @@ fits wins:
 The ready and blocked labels are the ones in your `loop.json`. The loop's own
 state comes from `.loop/status.json`.
 
+- **Projects.** With the `projects` extension on, each project's tickets go by
+  that project's own loop and settings. `./factory kanban sync` covers the
+  factory and every project, and the hooks cover the repo their loop works.
 - **Back from Blocked.** When the loop blocks a ticket, it takes the ready label
   off too. Unblock it the loop's way: replace the blocked label with the ready
   one, as the monitor's **Try again** does. The next sync moves it to Ready.
@@ -65,7 +69,9 @@ right. Once the hooks are on, stop the loop and start it again. Three hooks run:
 - when the loop ends a ticket, it moves to Review if its pull request opened,
   unless it has the blocked label, and to its own column if not
 
-To put one ticket in a column by hand:
+Each look takes a few GitHub requests, however many tickets have finished.
+
+To put one of the factory's own tickets in a column by hand:
 
 ```bash
 ./factory kanban move 42 review

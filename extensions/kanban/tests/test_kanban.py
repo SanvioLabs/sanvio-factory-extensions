@@ -2,9 +2,11 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,6 +26,7 @@ class FakeGh:
         self.prs = {}  # {link: state}
         self.repo_labels = {READY, BLOCKED, "bug"}
         self.calls, self.fail, self.fail_on = [], False, set()
+        self.unlisted = set()  # tickets and links too old for a list, which only a question of their own finds
 
     def edits(self):
         return [call for call in self.calls if call[:2] in (["issue", "edit"], ["label", "create"])]
@@ -35,8 +38,12 @@ class FakeGh:
         if args[:2] == ["repo", "view"]:
             return json.dumps({"url": "https://github.com/o/r"})
         if args[:2] == ["issue", "list"]:
+            want = args[args.index("--state") + 1].upper()
             return json.dumps([{"number": n, "labels": [{"name": l} for l in i["labels"]]}
-                               for n, i in sorted(self.issues.items()) if i["state"] == "OPEN"])
+                               for n, i in sorted(self.issues.items()) if i["state"] == want and n not in self.unlisted])
+        if args[:2] == ["pr", "list"]:
+            return json.dumps([{"url": link, "state": state} for link, state in self.prs.items()
+                               if link not in self.unlisted])
         if args[:2] == ["issue", "view"]:
             return json.dumps({"labels": [{"name": l} for l in self.issues[int(args[2])]["labels"]]})
         if args[:2] == ["pr", "view"]:
@@ -66,9 +73,12 @@ class KanbanTest(unittest.TestCase):
         (self.dir / ".loop").mkdir()
         self.gh = FakeGh()
         self.loop_is = True
+        self.cfg = {"tracker": "github", "ready_label": READY, "blocked_label": BLOCKED}
+        self.origins = {}  # {folder's name: owner/repo}, and o/r for the factory
         patches = [mock.patch.object(kanban, "run_gh", self.gh),
-                   mock.patch.object(kanban, "loop_labels", lambda root: (READY, BLOCKED)),
-                   mock.patch.object(kanban, "loop_running", lambda root: self.loop_is)]
+                   mock.patch.object(kanban.Place, "settings", lambda place: self.cfg),
+                   mock.patch.object(kanban, "origin", lambda folder: self.origins.get(folder.name, "o/r")),
+                   mock.patch.object(kanban, "loop_running", lambda root, state: self.loop_is)]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -217,6 +227,95 @@ class KanbanTest(unittest.TestCase):
         # It has to read the tickets again to know nothing moved, but that's all it does.
         self.assertEqual([call[:2] for call in self.gh.calls[asked:]], [["issue", "list"]])
 
+    def test_finished_tickets_cost_a_few_calls_however_many_there_are(self):
+        """The loop looks every minute, and a call or two for each would use up what GitHub allows in an hour."""
+        for number in range(50, 70):
+            link = "https://github.com/o/r/pull/{}".format(number)
+            self.issue(number, "kanban:done", state="CLOSED")
+            self.gh.prs[link] = "MERGED"
+            self.row(number, "merged", link)
+        self.run_kanban("sync")
+        self.assertEqual(self.gh.edits(), [])
+        self.assertLessEqual(len(self.gh.calls), 4, self.gh.calls)
+
+    def test_a_ticket_too_old_to_be_listed_is_asked_about_by_itself(self):
+        link = "https://github.com/o/r/pull/71"
+        self.issue(71, "kanban:review", state="CLOSED")
+        self.gh.prs[link] = "MERGED"
+        self.row(71, "pr", link)
+        self.gh.unlisted = {71, link}
+        self.run_kanban("sync")
+        self.assertEqual(self.kanban_labels(71), ["kanban:done"])
+
+    def project(self, name, repo, rows):
+        """A project beside the factory, with a stand-in for the projects extension."""
+        (self.dir / "projects" / name / ".git").mkdir(parents=True)
+        (self.dir / "scripts").mkdir(exist_ok=True)
+        (self.dir / "scripts" / "projects.py").write_text("", encoding="utf-8")
+        state = self.dir / ".loop" / "projects" / name
+        state.mkdir(parents=True)
+        (state / "status.json").write_text(json.dumps({"issues": rows}), encoding="utf-8")
+        self.origins[name] = repo
+        stand_in = types.SimpleNamespace(NAME=re.compile(r"^\w+$"),
+                                         state_dir=lambda root, one: root / ".loop" / "projects" / one)
+        patch = mock.patch.dict(sys.modules, projects=stand_in)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def repos_asked(self):
+        return [call[call.index("--repo") + 1] for call in self.gh.calls if "--repo" in call]
+
+    def test_a_projects_ticket_is_never_placed_by_the_factorys_of_the_same_number(self):
+        self.issue(5)
+        self.row(5, "working")  # the factory's own #5
+        self.project("shop", "o/Shop", [])
+        self.hook(at="pre:discover", repo="o/shop")
+        self.assertEqual(self.kanban_labels(5), ["kanban:backlog"])
+        self.assertEqual(set(self.repos_asked()), {"o/Shop"})
+        self.hook(at="pre:discover", repo="o/r")
+        self.assertEqual(self.kanban_labels(5), ["kanban:building"])
+
+    def test_a_project_goes_by_its_own_loops_word(self):
+        self.issue(5)
+        self.project("shop", "o/shop", [{"number": 5, "state": "working"}])
+        self.hook(at="post:issue", issue=5, repo="o/shop", outcome="stopped")
+        self.assertEqual(self.kanban_labels(5), ["kanban:building"])
+
+    def test_a_repo_that_isnt_this_factorys_is_left_alone(self):
+        self.issue(5)
+        code, _, err = self.hook(at="pre:discover", repo="o/other")
+        self.assertEqual((code, self.gh.calls), (0, []))
+        self.assertIn("o/other isn't", err)
+
+    def test_a_sync_by_hand_covers_the_projects_and_one_that_fails_doesnt_stop_the_rest(self):
+        self.project("blog", "o/blog", [])
+        self.project("shop", "o/shop", [])
+        with mock.patch.object(kanban.Place, "settings", lambda place: dict(
+                self.cfg, tracker="jira" if place.name == "blog" else "github")):
+            code, _, err = self.run_kanban("sync")
+        self.assertEqual((code, self.repos_asked()), (0, ["o/r", "o/shop"]))
+        self.assertIn("blog left as it was (blog uses jira", err)
+
+    def test_a_factory_on_another_tracker_labels_nothing(self):
+        """Its tickets' numbers would be other tickets on GitHub."""
+        self.cfg["tracker"] = "jira"
+        self.issue(5)
+        for code, _, err in (self.hook(at="pre:build", issue=5, repo="o/r"), self.run_kanban("move", "5", "ready")):
+            self.assertEqual(code, 0)
+            self.assertIn("uses jira", err)
+        self.assertEqual(self.gh.calls, [])
+
+    def test_settings_that_are_refused_never_hold_the_loop(self):
+        with mock.patch.object(kanban.Place, "settings", side_effect=RuntimeError("no test_command")):
+            code, _, err = self.hook(at="pre:discover", repo="o/r")
+        self.assertEqual(code, 0)
+        self.assertIn("no test_command", err)
+
+    def test_the_repo_is_read_from_origin_without_who_signs_in(self):
+        for url in ("https://github.com/o/r.git", "git@github.com:o/r.git", "https://someone@github.com/o/r"):
+            with mock.patch.object(kanban.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=url + "\n")):
+                self.assertEqual(self.real_origin("x"), "o/r", url)
+
     def test_missing_label_is_made_once(self):
         self.issue(6)
         self.issue(7)
@@ -247,7 +346,8 @@ class KanbanTest(unittest.TestCase):
         for call in self.gh.edits():
             if call[:2] == ["issue", "edit"]:
                 for flag, value in zip(call[3::2], call[4::2]):
-                    self.assertTrue(all(l.startswith("kanban:") for l in value.split(",")), call)
+                    if flag != "--repo":
+                        self.assertTrue(all(l.startswith("kanban:") for l in value.split(",")), call)
         self.assertEqual(self.gh.issues[9]["labels"], [READY, "bug", "kanban:ready"])
         # A move by hand lasts until the next sync, which puts 10 back in Backlog: it has no ready label.
         self.assertEqual(self.gh.issues[10]["labels"], ["bug", "kanban:backlog"])
@@ -259,7 +359,7 @@ class KanbanTest(unittest.TestCase):
         self.assertIn("columns:", err)
         self.assertEqual(self.gh.edits(), [])
 
-    real_run_gh = staticmethod(kanban.run_gh)  # the one setUp replaces
+    real_run_gh, real_origin = staticmethod(kanban.run_gh), staticmethod(kanban.origin)  # the ones setUp replaces
 
     def test_run_gh_says_why_it_failed(self):
         failed = subprocess.CompletedProcess(["gh"], 1, stdout="", stderr="not signed in\n")
