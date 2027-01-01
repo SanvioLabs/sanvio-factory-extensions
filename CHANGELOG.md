@@ -2,6 +2,16 @@
 
 Newest first.
 
+## 2026-12-31 · security-review: links can't lead the reviewer astray
+
+A change could turn `.claude/` into a link, and the reviewer then read the
+change's own settings, or a file outside its copy was deleted. Links are now put
+back as they were before the change, nothing is deleted through one, and a file
+your own links lead to, such as `.claude/skills` to `tools/skills`, goes back
+too. This was never in a release.
+
+**Do:** if you took this extension from `staging`, `./factory update security-review`.
+
 ## 2026-12-31 · Each release carries one file per extension
 
 From 2027.01, each release on GitHub carries a `<name>.json` for every
